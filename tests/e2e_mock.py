@@ -47,9 +47,34 @@ def main():
             # --- login: error con PIN malo, luego ADMIN ---
             login(page, 'andrea@ejemplo.cl', '9999')
             expect(page.locator('#lerr')).to_have_text('Correo o PIN incorrecto'); step('login con PIN malo muestra error genérico')
+
+            # --- solicitud de acceso ---
+            MSG = 'Si el correo no estaba registrado, tu solicitud quedó enviada. Andrea te avisará cuando esté aprobada.'
+            def solicitar(mail, nombre, p1, p2):
+                page.fill('#rmail', mail); page.fill('#rname', nombre); pin(page, '#rpin1', p1); pin(page, '#rpin2', p2); page.click('#rbtn')
+            page.click('#lreq'); expect(page.locator('#rform')).to_be_visible(); expect(page.locator('#lform')).to_be_hidden()
+            solicitar('nueva2@ejemplo.cl', 'Nueva Persona', '4321', '4322')
+            expect(page.locator('#rerr')).to_have_text('Los dos PIN no coinciden.'); step('solicitud: los PIN deben coincidir')
+            pin(page, '#rpin2', '4321'); page.click('#rbtn')
+            expect(page.locator('#rok')).to_have_text(MSG); expect(page.locator('#rfields')).to_be_hidden(); step('solicitud de acceso enviada')
+            page.click('#rback'); page.click('#lreq')
+            solicitar('andrea@ejemplo.cl', 'Intrusa', '0000', '0000')   # correo que ya existe
+            expect(page.locator('#rok')).to_have_text(MSG); step('correo existente: mismo mensaje (no se revela quién existe)')
+            page.click('#rback'); page.click('#lreq')
+            for _ in range(2): solicitar('rate@ejemplo.cl', 'R', '1111', '1111'); expect(page.locator('#rok')).to_have_text(MSG); page.click('#rback'); page.click('#lreq')
+            solicitar('rate@ejemplo.cl', 'R', '1111', '1111'); expect(page.locator('#rok')).to_have_text(MSG); page.click('#rback'); page.click('#lreq')
+            solicitar('rate@ejemplo.cl', 'R', '1111', '1111')
+            expect(page.locator('#rerr')).to_contain_text('demasiadas solicitudes'); step('límite anti-abuso: la 4.ª solicitud del mismo correo en una hora se rechaza')
+            page.click('#rback')
+            login(page, 'nueva2@ejemplo.cl', '4321'); expect(page.locator('#lerr')).to_have_text('Tu solicitud está pendiente de aprobación')
+            login(page, 'nueva2@ejemplo.cl', '0000'); expect(page.locator('#lerr')).to_have_text('Correo o PIN incorrecto')
+            login(page, 'inexistente@ejemplo.cl', '4321'); expect(page.locator('#lerr')).to_have_text('Correo o PIN incorrecto')
+            expect(page.locator('#app')).to_be_hidden(); step('login pendiente: solo dice "pendiente" con el PIN correcto; si no, mensaje genérico')
+
             login(page, 'andrea@ejemplo.cl', '1234')
             expect(page.locator('#app')).to_be_visible(); expect(page.locator('#urole')).to_have_text('ADMIN')
             expect(page.locator('#navConf')).to_be_visible(); step('login ADMIN y pestaña Configuración visible')
+            expect(page.locator('#navBadge')).to_have_text('3'); step('contador de solicitudes pendientes en la pestaña Configuración')
 
             # --- dashboard ---
             expect(page.locator('#kpis .kpi')).to_have_count(5)
@@ -132,8 +157,19 @@ def main():
             page.fill('#q', 'AA'); assert page.locator('#tb tr').count() == 0
             step('listas: agregar y renombrar con PIN (propaga el renombre a los registros)')
 
+            # --- Solicitudes pendientes: aprobar y rechazar ---
+            page.click('nav button[data-v=conf]'); expect(page.locator('#pb tr')).to_have_count(3)
+            page.locator('#pb tr', has_text='nueva2@ejemplo.cl').locator('button[data-act=papr]').click()
+            pin(page, '#apin', '0000'); page.click('#mok'); expect(page.locator('#merr')).to_have_text('PIN incorrecto')
+            pin(page, '#apin', '1234'); page.click('#mok'); expect(page.locator('#pb tr')).to_have_count(2)
+            expect(page.locator('#ub tr', has_text='nueva2@ejemplo.cl')).to_have_count(1); expect(page.locator('#navBadge')).to_have_text('2'); step('aprobar solicitud desde la app (con PIN de aprobación)')
+            page.locator('#pb tr', has_text='pendiente@ejemplo.cl').locator('button[data-act=prej]').click(); pin(page, '#apin', '1234'); page.click('#mok')
+            expect(page.locator('#pb tr', has_text='pendiente@ejemplo.cl')).to_have_count(0); step('rechazar solicitud')
+            page.locator('#pb tr', has_text='rate@ejemplo.cl').locator('button[data-act=prej]').click(); pin(page, '#apin', '1234'); page.click('#mok')
+            expect(page.locator('#pendCard')).to_be_hidden(); expect(page.locator('#navBadge')).to_be_hidden()
+
             # --- Usuarios ---
-            page.click('nav button[data-v=conf]'); page.click('#btnNewUser')
+            page.click('#btnNewUser')
             page.fill('#uc', 'nuevo@ejemplo.cl'); page.fill('#un', 'Persona Nueva'); page.fill('#up', '5555')
             pin(page, '#apin', '1234'); page.click('#mok')
             expect(page.locator('#ub tr', has_text='nuevo@ejemplo.cl')).to_have_count(1); step('crear usuario con PIN inicial y aprobación')
@@ -156,6 +192,16 @@ def main():
             # el servidor (mock) también rechaza acciones de admin con token de USUARIO
             r = page.evaluate("API.call('deleteRecord',{id:'mock-001'}).then(()=>'ok',e=>e.message)")
             assert r == 'No tienes permiso para hacer esto.', r; step('el servidor rechaza borrar con rol USUARIO')
+            page.click('#btnSalir')
+
+            # --- USUARIO no accede a Configuración por hash, consola ni API ---
+            login(page, 'nueva2@ejemplo.cl', '4321'); expect(page.locator('#urole')).to_have_text('USUARIO'); step('la persona aprobada inicia sesión con el PIN que eligió')
+            page.evaluate("location.hash='#conf'"); page.wait_for_timeout(150)
+            expect(page.locator('#v-conf')).to_be_hidden(); expect(page.locator('#navConf')).to_be_hidden(); expect(page.locator('#navBadge')).to_be_hidden()
+            res = page.evaluate('''Promise.all([['saveLists',{listas:{},approvalPin:'4321'}],['saveUser',{correo:'x@y.cl',nombre:'X',rol:'ADMIN',activo:true,crear:true,pin:'1111',approvalPin:'4321'}],['approveRequest',{correo:'a@b.cl',approvalPin:'4321'}],['deleteRecord',{id:'mock-001'}]].map(([a,d])=>API.call(a,d).then(()=>'ok',e=>e.message)))''')
+            assert res == ['No tienes permiso para hacer esto.'] * 4, res
+            d = page.evaluate("API.call('getData')"); assert 'usuarios' not in d and 'solicitudes' not in d
+            step('USUARIO: sin Configuración (hash, DOM) y el servidor rechaza listas, usuarios, solicitudes y borrado')
             page.click('#btnSalir')
 
             # --- Usuario creado puede entrar con su PIN ---

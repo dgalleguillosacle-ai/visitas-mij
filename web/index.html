@@ -32,6 +32,22 @@
   <div class="err" id="lerr" role="alert"></div>
   <button class="btn" id="lbtn" type="submit">Ingresar</button>
   <p class="hint" id="lhint" style="display:none"></p>
+  <p class="hint"><a href="#" id="lreq" class="lnk">¿No tienes acceso? Solicítalo</a></p>
+ </form>
+ <form class="lbox" id="rform" autocomplete="off" novalidate style="display:none">
+  <img class="logo" src="assets/logo-blanco.svg" alt="Museo Judío de Chile">
+  <h1>Solicitar acceso</h1>
+  <p>Completa tus datos y elige un PIN de 4 números. Andrea revisará tu solicitud.</p>
+  <div id="rfields">
+   <div class="f"><label class="lbl" for="rmail">Correo</label><input class="in" id="rmail" type="email" maxlength="200" placeholder="nombre@ejemplo.cl" autocapitalize="off"></div>
+   <div class="f"><label class="lbl" for="rname">Nombre</label><input class="in" id="rname" maxlength="200" autocomplete="name"></div>
+   <div class="f"><label class="lbl">PIN (4 números)</label><div class="pin" id="rpin1"><input class="in" maxlength="1" inputmode="numeric" pattern="[0-9]*" type="password" aria-label="PIN, dígito 1"><input class="in" maxlength="1" inputmode="numeric" pattern="[0-9]*" type="password" aria-label="PIN, dígito 2"><input class="in" maxlength="1" inputmode="numeric" pattern="[0-9]*" type="password" aria-label="PIN, dígito 3"><input class="in" maxlength="1" inputmode="numeric" pattern="[0-9]*" type="password" aria-label="PIN, dígito 4"></div></div>
+   <div class="f"><label class="lbl">Repite el PIN</label><div class="pin" id="rpin2"><input class="in" maxlength="1" inputmode="numeric" pattern="[0-9]*" type="password" aria-label="Confirmación, dígito 1"><input class="in" maxlength="1" inputmode="numeric" pattern="[0-9]*" type="password" aria-label="Confirmación, dígito 2"><input class="in" maxlength="1" inputmode="numeric" pattern="[0-9]*" type="password" aria-label="Confirmación, dígito 3"><input class="in" maxlength="1" inputmode="numeric" pattern="[0-9]*" type="password" aria-label="Confirmación, dígito 4"></div></div>
+   <div class="err" id="rerr" role="alert"></div>
+   <button class="btn" id="rbtn" type="submit">Enviar solicitud</button>
+  </div>
+  <div class="ok" id="rok" role="status" style="margin-top:8px"></div>
+  <p class="hint"><a href="#" id="rback" class="lnk">Volver a ingresar</a></p>
  </form>
 </section>
 
@@ -42,7 +58,7 @@
    <button class="on" data-v="dash">Dashboard</button>
    <button data-v="reg">Registros</button>
    <button data-v="nuevo">Nuevo registro</button>
-   <button data-v="conf" id="navConf" style="display:none">Configuración</button>
+   <button data-v="conf" id="navConf" style="display:none">Configuración<span class="badge" id="navBadge" style="display:none"></span></button>
   </nav>
   <span class="user" id="uname"></span><span class="role" id="urole"></span>
   <button class="btn pill" id="btnSalir" type="button">Salir</button>
@@ -83,6 +99,10 @@
 
   <div id="v-conf" style="display:none">
    <p class="cfintro">Edita las opciones que aparecen en los formularios y filtros. Los cambios se guardan en la hoja LISTAS cuando presionas «Guardar cambios». Si renombras una opción, también se actualizan los registros que la usan.</p>
+   <div class="cfc" id="pendCard" style="margin-bottom:12px;display:none">
+    <h3>Solicitudes pendientes</h3><div class="sub">Personas que pidieron acceso. Aprobar las deja como USUARIO; rechazar borra la solicitud. Pide tu PIN.</div>
+    <div class="tw" style="max-height:none"><table><thead><tr><th>Correo</th><th>Nombre</th><th>Solicitado</th><th style="width:170px"></th></tr></thead><tbody id="pb"></tbody></table></div>
+   </div>
    <div class="cfc" style="margin-bottom:12px">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><div><h3>Usuarios</h3><div class="sub">Hoja USUARIOS · cada cambio pide tu PIN de ingreso</div></div><button class="btn pill" id="btnNewUser" type="button">+ Nuevo usuario</button></div>
     <div class="tw" style="max-height:none"><table><thead><tr><th>Correo</th><th>Nombre</th><th>Rol</th><th>Estado</th><th style="width:170px"></th></tr></thead><tbody id="ub"></tbody></table></div>

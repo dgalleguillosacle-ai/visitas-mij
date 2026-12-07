@@ -17,11 +17,24 @@ Hazlo con la cuenta **info@mij.cl**, en la planilla del Museo.
 2. En el archivo `Código.gs` que aparece, borra todo y pega el contenido de `apps-script/Code.gs`.
 3. Menú de la izquierda: **Configuración del proyecto** (rueda dentada) y marca **Mostrar el archivo de manifiesto appsscript.json**. Vuelve a **Editor**, abre `appsscript.json`, borra todo y pega el contenido de `apps-script/appsscript.json`. Guarda.
 4. Vuelve a la planilla y recárgala (F5). Aparece el menú **App Visitas**.
-5. **App Visitas > Instalar / reparar columnas**. Google pedirá permisos la primera vez: elige la cuenta y acepta. Esto agrega las columnas ID, CREADO POR y CREADO EL, y le pone un ID a las filas que ya existen. Puedes repetirlo cuando quieras, no pierde datos.
+5. **App Visitas > Instalar / reparar columnas**. Google pedirá permisos la primera vez: elige la cuenta y acepta. Esto agrega las columnas ID, CREADO POR y CREADO EL, y le pone un ID a las filas que ya existen. También prepara la hoja USUARIOS (columna SOLICITADO EL, lista desplegable de ROL y casilla en ACTIVO). Puedes repetirlo cuando quieras, no pierde datos.
 6. **App Visitas > Crear o restablecer ADMIN**: escribe tu correo, tu nombre y un PIN de 4 números. Con esto puedes entrar a la app y crear a los demás usuarios desde Configuración.
 7. En Apps Script: **Implementar > Nueva implementación**, tipo **Aplicación web**. Configura **Ejecutar como: Yo** y **Quién tiene acceso: Cualquier persona**. Presiona Implementar y copia la **URL de la aplicación web** (termina en `/exec`).
 
 Si más adelante cambias `Code.gs`, hay que publicar de nuevo: **Implementar > Administrar implementaciones > editar (lápiz) > Versión: Nueva versión**. La URL no cambia.
+
+## Solicitudes de acceso (usuarios nuevos)
+
+Cualquier persona puede pedir acceso desde la pantalla de ingreso, con el enlace **¿No tienes acceso? Solicítalo**: escribe su correo, su nombre y elige un PIN de 4 números (lo repite para confirmar). Nadie entra hasta que Andrea lo apruebe.
+
+- La solicitud queda como una fila nueva en la hoja **USUARIOS** con **ROL vacío**, **ACTIVO desactivado (FALSE)** y la fecha en la columna **F SOLICITADO EL**. El PIN se guarda protegido, nunca en claro.
+- Para no revelar qué correos ya existen, la respuesta es siempre la misma: «Si el correo no estaba registrado, tu solicitud quedó enviada. Andrea te avisará cuando esté aprobada.» Si el correo ya estaba, no se cambia nada.
+- Límite contra abuso: máximo 3 solicitudes por correo por hora y 20 en total por hora.
+- Mientras esté pendiente, la persona verá «Tu solicitud está pendiente de aprobación» solo si escribe el PIN correcto. Con cualquier otro dato verá «Correo o PIN incorrecto».
+
+**Aprobar o rechazar, desde la app:** entra como ADMIN, abre **Configuración**. Los pendientes aparecen en **Solicitudes pendientes** (y un número amarillo en la pestaña). **Aprobar** la deja como USUARIO y activa; **Rechazar** borra la solicitud. Ambas piden tu PIN. No se avisa por correo: avísale tú a la persona.
+
+**Aprobar desde la planilla:** en la hoja USUARIOS, en la fila de la persona, elige **USUARIO** (o **ADMIN**) en la columna D y marca la casilla de la columna E. Para rechazar, borra la fila. «Instalar / reparar columnas» deja listas esas dos columnas (lista desplegable y casilla) sin tocar los datos. Solo entra quien tiene ACTIVO marcado y un ROL válido.
 
 ## Paso 2. Conectar la app con la planilla
 
@@ -63,7 +76,7 @@ Protege:
 - Los PIN no se guardan: en la hoja USUARIOS queda solo un resumen irreversible con sal (`salt:hash`, SHA-256 repetido 1000 veces). El resumen nunca se envía a la app.
 - Después de 5 intentos fallidos con un correo, ese correo queda bloqueado 15 minutos. El mensaje de error es el mismo exista o no el correo.
 - La sesión dura 6 horas. En cada acción el servidor vuelve a revisar en la hoja que el usuario siga activo y cuál es su rol: ser ADMIN no depende de lo que diga la app.
-- Editar y borrar registros, cambiar listas y gestionar usuarios son solo para ADMIN. Cambiar listas y usuarios además exige el PIN del ADMIN, verificado en el servidor. No se puede dejar el sistema sin un ADMIN activo.
+- Editar y borrar registros (borrar pide solo confirmación en pantalla), cambiar listas, gestionar usuarios y resolver solicitudes de acceso son solo para ADMIN, y el servidor lo exige aunque alguien manipule la app desde el navegador. Cambiar listas, usuarios y solicitudes además exige el PIN del ADMIN, verificado en el servidor. No se puede dejar el sistema sin un ADMIN activo.
 - Los textos se limpian y los que empiezan con `=`, `+`, `-` o `@` se guardan como texto para que no se ejecuten como fórmulas. En pantalla todo texto se escapa.
 - Las escrituras usan un bloqueo para que dos personas no se pisen.
 - No hay datos reales dentro del repositorio.

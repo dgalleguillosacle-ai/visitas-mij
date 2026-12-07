@@ -270,6 +270,104 @@ test('doPost: JSON inválido, acción desconocida, cuerpo enorme y escrituras co
   assert.equal(b.run("doGet().getContent()"), '{"ok":true,"data":"Visitas MIJ API"}');
 });
 
+/* ================= Solicitud de acceso ================= */
+const MSG = 'Si el correo no estaba registrado, tu solicitud quedó enviada. Andrea te avisará cuando esté aprobada.';
+const solic = (b, correo, nombre, pin) => b.call({ action: 'requestAccess', correo, nombre, pin });
+const admin = b => as(b, login(b, 'admin@ejemplo.cl', '1234').data.token);
+
+test('requestAccess: crea fila pendiente (ROL vacío, ACTIVO FALSE, hash, fecha) sin sesión', () => {
+  const b = fresh();
+  const r = solic(b, 'Nueva@Ejemplo.cl ', 'Persona Nueva', '4321');
+  assert.equal(r.ok, true); assert.equal(r.data.mensaje, MSG);
+  const row = b.sheets.USUARIOS.rows.find(x => x[0] === 'nueva@ejemplo.cl');
+  assert.ok(row); assert.equal(row[1], 'Persona Nueva'); assert.match(row[2], /^[0-9a-f]{32}:[0-9a-f]{64}$/); assert.ok(!JSON.stringify(row).includes('4321'));
+  assert.equal(row[3], ''); assert.equal(row[4], false); assert.ok(row[5] instanceof Date);
+});
+test('requestAccess: valida correo, nombre y PIN', () => {
+  const b = fresh();
+  assert.match(solic(b, 'malo', 'X', '1234').error, /correo/); assert.match(solic(b, 'a@b.cl', '  ', '1234').error, /nombre/);
+  assert.match(solic(b, 'a@b.cl', 'X', '12a4').error, /PIN/); assert.match(solic(b, 'a@b.cl', 'X', '123').error, /PIN/);
+  assert.equal(b.sheets.USUARIOS.rows.length, 2);
+});
+test('requestAccess: no revela qué correos existen (respuesta idéntica y sin fila nueva ni cambios)', () => {
+  const b = fresh(); const antes = JSON.stringify(b.sheets.USUARIOS.rows);
+  const ex = solic(b, 'admin@ejemplo.cl', 'Intruso', '0000'), nu = solic(b, 'otro@ejemplo.cl', 'Otro', '0000');
+  assert.deepEqual(ex, nu); assert.equal(ex.data.mensaje, MSG);
+  assert.equal(b.sheets.USUARIOS.rows.length, 3); // solo se agregó la del correo nuevo
+  assert.equal(JSON.stringify(b.sheets.USUARIOS.rows.slice(0, 2)), antes); // el admin existente no cambió (ni su PIN)
+  assert.equal(login(b, 'admin@ejemplo.cl', '1234').ok, true); assert.equal(login(b, 'admin@ejemplo.cl', '0000').ok, false);
+  // solicitar de nuevo con un correo ya pendiente tampoco cambia nada ni distingue
+  const rep = solic(b, 'otro@ejemplo.cl', 'Otro Nombre', '9999'); assert.deepEqual(rep, nu); assert.equal(b.sheets.USUARIOS.rows.length, 3);
+  assert.equal(login(b, 'otro@ejemplo.cl', '0000').code, 'PENDING');
+});
+test('requestAccess: límite de 3 por correo por hora y 20 globales (cuenta aunque el correo exista)', () => {
+  const b = fresh();
+  for (let i = 0; i < 3; i++) assert.equal(solic(b, 'x@ejemplo.cl', 'X', '1111').ok, true);
+  const r = solic(b, 'x@ejemplo.cl', 'X', '1111'); assert.equal(r.ok, false); assert.equal(r.code, 'RATE');
+  for (let i = 0; i < 3; i++) solic(b, 'admin@ejemplo.cl', 'A', '1111'); // correo existente: mismo contador
+  assert.equal(solic(b, 'admin@ejemplo.cl', 'A', '1111').code, 'RATE');
+  assert.equal(solic(b, 'y@ejemplo.cl', 'Y', '1111').ok, true); // otro correo sigue
+  b.cache.clear(); // pasa la hora
+  assert.equal(solic(b, 'x@ejemplo.cl', 'X', '1111').ok, true);
+  b.cache.clear();
+  for (let i = 0; i < 20; i++) assert.equal(solic(b, `u${i}@ejemplo.cl`, 'U', '1111').ok, true);
+  const filas = b.sheets.USUARIOS.rows.length;
+  assert.equal(solic(b, 'u21@ejemplo.cl', 'U', '1111').code, 'RATE'); assert.equal(b.sheets.USUARIOS.rows.length, filas, 'no debe crear fila');
+});
+test('login: pendiente solo se revela con el PIN correcto; lo demás es genérico; nunca da sesión', () => {
+  const b = fresh(); solic(b, 'p@ejemplo.cl', 'P', '4321');
+  const bien = login(b, 'p@ejemplo.cl', '4321'); assert.equal(bien.ok, false); assert.equal(bien.error, 'Tu solicitud está pendiente de aprobación'); assert.ok(!bien.data);
+  assert.equal(login(b, 'p@ejemplo.cl', '1111').error, 'Correo o PIN incorrecto'); assert.equal(login(b, 'noexiste@ejemplo.cl', '4321').error, 'Correo o PIN incorrecto');
+  // desactivado con rol (no es solicitud): siempre genérico
+  b.sheets.USUARIOS.rows.find(x => x[0] === 'p@ejemplo.cl')[3] = 'USUARIO';
+  assert.equal(login(b, 'p@ejemplo.cl', '4321').error, 'Correo o PIN incorrecto');
+});
+test('aprobación en la planilla (ROL=USUARIO, ACTIVO=TRUE) permite entrar; ROL inválido no', () => {
+  const b = fresh(); solic(b, 'p@ejemplo.cl', 'P', '4321'); const row = b.sheets.USUARIOS.rows.find(x => x[0] === 'p@ejemplo.cl');
+  row[4] = true; assert.equal(login(b, 'p@ejemplo.cl', '4321').ok, false); // activo pero sin rol
+  row[3] = 'JEFE'; assert.equal(login(b, 'p@ejemplo.cl', '4321').ok, false);
+  row[3] = 'USUARIO'; const r = login(b, 'p@ejemplo.cl', '4321'); assert.equal(r.ok, true); assert.equal(r.data.me.rol, 'USUARIO');
+});
+test('aprobar / rechazar desde la app: solo ADMIN, con PIN de aprobación, listas separadas', () => {
+  const b = fresh(); solic(b, 'a@ejemplo.cl', 'Ana', '1212'); solic(b, 'r@ejemplo.cl', 'Rosa', '3434');
+  const adm = admin(b); const d = adm('getData').data;
+  assert.deepEqual(d.solicitudes.map(x => x.c), ['a@ejemplo.cl', 'r@ejemplo.cl']); assert.ok(d.solicitudes[0].sol);
+  assert.deepEqual(d.usuarios.map(x => x.c), ['admin@ejemplo.cl']); assert.ok(!JSON.stringify(d).includes('1212'));
+  assert.equal(adm('approveRequest', { correo: 'a@ejemplo.cl', approvalPin: '0000' }).error, 'PIN incorrecto');
+  assert.equal(adm('approveRequest', { correo: 'a@ejemplo.cl' }).ok, false);
+  const ap = adm('approveRequest', { correo: 'a@ejemplo.cl', approvalPin: '1234' }); assert.equal(ap.ok, true);
+  assert.deepEqual(ap.data.solicitudes.map(x => x.c), ['r@ejemplo.cl']); assert.ok(ap.data.usuarios.some(u => u.c === 'a@ejemplo.cl' && u.r === 'USUARIO' && u.a));
+  assert.equal(login(b, 'a@ejemplo.cl', '1212').data.me.rol, 'USUARIO');
+  const n = b.sheets.USUARIOS.rows.length; const rj = adm('rejectRequest', { correo: 'r@ejemplo.cl', approvalPin: '1234' });
+  assert.equal(rj.ok, true); assert.equal(rj.data.solicitudes.length, 0); assert.equal(b.sheets.USUARIOS.rows.length, n - 1);
+  assert.equal(login(b, 'r@ejemplo.cl', '3434').error, 'Correo o PIN incorrecto');
+  // no sirve para usuarios ya existentes ni inexistentes
+  assert.equal(adm('rejectRequest', { correo: 'a@ejemplo.cl', approvalPin: '1234' }).ok, false); assert.equal(adm('approveRequest', { correo: 'admin@ejemplo.cl', approvalPin: '1234' }).ok, false);
+  assert.equal(adm('approveRequest', { correo: 'zz@ejemplo.cl', approvalPin: '1234' }).ok, false);
+  // solicitudes pendientes no se pueden tocar con saveUser/resetPin/deleteUser
+  solic(b, 'q@ejemplo.cl', 'Q', '5656');
+  assert.equal(adm('deleteUser', { correo: 'q@ejemplo.cl', approvalPin: '1234' }).ok, false); assert.equal(adm('resetPin', { correo: 'q@ejemplo.cl', pin: '1111', approvalPin: '1234' }).ok, false);
+  assert.equal(adm('saveUser', { correo: 'q@ejemplo.cl', nombre: 'Q', rol: 'ADMIN', activo: true, approvalPin: '1234' }).ok, false);
+});
+test('USUARIO (y sin sesión) no puede ver ni resolver solicitudes ni usar acciones de ADMIN', () => {
+  const b = fresh(); solic(b, 'a@ejemplo.cl', 'Ana', '1212'); const adm = admin(b);
+  adm('approveRequest', { correo: 'a@ejemplo.cl', approvalPin: '1234' }); solic(b, 'z@ejemplo.cl', 'Z', '2323');
+  const us = as(b, login(b, 'a@ejemplo.cl', '1212').data.token);
+  const d = us('getData').data; assert.equal(d.solicitudes, undefined); assert.equal(d.usuarios, undefined);
+  for (const [a, x] of [['approveRequest', { correo: 'z@ejemplo.cl', approvalPin: '1212' }], ['rejectRequest', { correo: 'z@ejemplo.cl', approvalPin: '1212' }], ['saveLists', { listas: {}, approvalPin: '1212' }], ['saveUser', { correo: 'a@ejemplo.cl', nombre: 'A', rol: 'ADMIN', activo: true, approvalPin: '1212' }], ['deleteRecord', { id: 'x' }], ['updateRecord', { id: 'x' }]]) assert.equal(us(a, x).code, 'PERM', a);
+  for (const a of ['approveRequest', 'saveUser', 'saveLists', 'deleteRecord']) assert.equal(b.call({ action: a }).code, 'AUTH', a);
+  assert.equal(b.sheets.USUARIOS.rows.find(x => x[0] === 'a@ejemplo.cl')[3], 'USUARIO');
+});
+test('instalarColumnas: crea SOLICITADO EL y validaciones de ROL/ACTIVO sin borrar datos', () => {
+  const b = fresh(); const antes = JSON.stringify(b.sheets.USUARIOS.rows);
+  const msg = b.run('instalarColumnas_()'); assert.match(msg, /SOLICITADO EL/);
+  const u = b.sheets.USUARIOS; assert.equal(u.rows[0][5], 'SOLICITADO EL');
+  assert.equal(JSON.stringify(u.rows.slice(1)), JSON.stringify(JSON.parse(antes).slice(1)));
+  const d = u.validations.find(x => x.c === 4), e = u.validations.find(x => x.c === 5);
+  assert.equal(JSON.stringify(d.v.list), '["ADMIN","USUARIO"]'); assert.equal(d.r, 2); assert.equal(e.v.t, 'checkbox');
+  assert.equal(b.run('instalarColumnas_()').includes('SOLICITADO EL'), false); // idempotente
+});
+
 for (const [name, fn] of tests) {
   try { await fn(); pass++; console.log('  ok   ' + name); }
   catch (e) { fail++; console.log('  FALLA ' + name + '\n        ' + String(e.message).split('\n').slice(0, 6).join('\n        ')); }

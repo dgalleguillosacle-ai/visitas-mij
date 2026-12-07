@@ -48,13 +48,17 @@
     listas: JSON.parse(JSON.stringify(LISTAS0)),
     usuarios: [
       { c: 'andrea@ejemplo.cl', n: 'Andrea (ejemplo)', r: 'ADMIN', a: true, pin: '1234' },
-      { c: 'guia@ejemplo.cl', n: 'Guía de ejemplo', r: 'USUARIO', a: true, pin: '1111' }
+      { c: 'guia@ejemplo.cl', n: 'Guía de ejemplo', r: 'USUARIO', a: true, pin: '1111' },
+      { c: 'pendiente@ejemplo.cl', n: 'Persona pendiente', r: '', a: false, pin: '2222', sol: '2026-12-01 10:00' }
     ],
-    sesiones: {}, fallos: {}
+    sesiones: {}, fallos: {}, solicitudes: { global: [], porCorreo: {} }
   };
   let seq = 1000;
   const clean = (v, max = 200) => String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max);
   const pub = u => ({ c: u.c, n: u.n, r: u.r, a: u.a });
+  const pend = u => u.r === '' && !u.a;
+  const listas = () => ({ usuarios: S.usuarios.filter(u => !pend(u)).map(pub), solicitudes: S.usuarios.filter(pend).map(u => ({ c: u.c, n: u.n, sol: u.sol })) });
+  const MSG_SOL = 'Si el correo no estaba registrado, tu solicitud quedó enviada. Andrea te avisará cuando esté aprobada.';
   const copy = o => JSON.parse(JSON.stringify(o));
 
   function fallo(c) { const k = S.fallos[c] || (S.fallos[c] = { n: 0, hasta: 0 }); k.n++; if (k.n >= 5) { k.hasta = Date.now() + 15 * 60000; k.n = 0; } }
@@ -63,7 +67,7 @@
   function auth(req) {
     const c = S.sesiones[req.token];
     const u = c && S.usuarios.find(x => x.c === c);
-    if (!u || !u.a) throw fail('Tu sesión expiró. Ingresa de nuevo.', 'AUTH');
+    if (!u || !u.a || !u.r) throw fail('Tu sesión expiró. Ingresa de nuevo.', 'AUTH');
     return u;
   }
   function soloAdmin(u) { if (u.r !== 'ADMIN') throw fail('No tienes permiso para hacer esto.', 'PERM'); }
@@ -101,7 +105,9 @@
       const c = clean(req.correo).toLowerCase();
       if (bloqueado(c)) throw fail('Demasiados intentos. Espera 15 minutos e intenta de nuevo.', 'LOCK');
       const u = S.usuarios.find(x => x.c === c);
-      if (!u || !u.a || !U.isPin(req.pin) || u.pin !== req.pin) { fallo(c); throw fail('Correo o PIN incorrecto'); }
+      const okPin = !!u && U.isPin(req.pin) && u.pin === req.pin;
+      if (okPin && pend(u)) throw fail('Tu solicitud está pendiente de aprobación', 'PENDING');
+      if (!u || !u.a || !u.r || !okPin) { fallo(c); throw fail('Correo o PIN incorrecto'); }
       S.fallos[c] = { n: 0, hasta: 0 };
       const token = Array.from({ length: 4 }, () => Math.random().toString(16).slice(2, 18).padEnd(16, '0')).join('');
       S.sesiones[token] = c;
@@ -111,7 +117,7 @@
     getData(req) {
       const u = auth(req);
       const d = { me: { correo: u.c, nombre: u.n, rol: u.r }, registros: copy(S.reg), listas: copy(S.listas) };
-      if (u.r === 'ADMIN') d.usuarios = S.usuarios.map(pub);
+      if (u.r === 'ADMIN') Object.assign(d, listas());
       return d;
     },
     addRecord(req) {
@@ -158,7 +164,7 @@
       const c = clean(req.correo).toLowerCase(), n = clean(req.nombre), r = req.rol, a = req.activo === true;
       if (!U.isEmail(c)) throw fail('El correo no es válido.'); if (!n) throw fail('Falta el nombre.');
       if (r !== 'ADMIN' && r !== 'USUARIO') throw fail('El rol no es válido.');
-      const ex = S.usuarios.find(x => x.c === c);
+      const ex = S.usuarios.find(x => x.c === c && !(pend(x) && !req.crear));
       if (req.crear) {
         if (ex) throw fail('Ese correo ya existe.'); if (!U.isPin(req.pin)) throw fail('El PIN inicial debe tener 4 números.');
         S.usuarios.push({ c, n, r, a, pin: req.pin });
@@ -168,20 +174,40 @@
         if (!nAdmins(despues)) throw fail('Debe quedar al menos un ADMIN activo.');
         Object.assign(ex, { n, r, a });
       }
-      return { usuarios: S.usuarios.map(pub) };
+      return listas();
     },
     resetPin(req) {
       const u = auth(req); soloAdmin(u); aprobar(u, req);
-      const ex = S.usuarios.find(x => x.c === clean(req.correo).toLowerCase()); if (!ex) throw fail('No se encontró al usuario.');
+      const ex = S.usuarios.find(x => x.c === clean(req.correo).toLowerCase() && !pend(x)); if (!ex) throw fail('No se encontró al usuario.');
       if (!U.isPin(req.pin)) throw fail('El PIN nuevo debe tener 4 números.');
-      ex.pin = req.pin; return { usuarios: S.usuarios.map(pub) };
+      ex.pin = req.pin; return listas();
+    },
+    requestAccess(req) {
+      const c = clean(req.correo).toLowerCase(), n = clean(req.nombre);
+      if (!U.isEmail(c)) throw fail('El correo no es válido.'); if (!n) throw fail('Falta el nombre.'); if (!U.isPin(req.pin)) throw fail('El PIN debe tener 4 números.');
+      const ahora = Date.now(), R = S.solicitudes, hora = 3600000;
+      R.global = R.global.filter(t => ahora - t < hora); const mias = (R.porCorreo[c] || []).filter(t => ahora - t < hora);
+      if (mias.length >= 3 || R.global.length >= 20) throw fail('Hay demasiadas solicitudes por ahora. Intenta de nuevo más tarde.', 'RATE');
+      mias.push(ahora); R.porCorreo[c] = mias; R.global.push(ahora);
+      if (!S.usuarios.some(x => x.c === c)) S.usuarios.push({ c, n, r: '', a: false, pin: req.pin, sol: new Date().toISOString().slice(0, 16).replace('T', ' ') });
+      return { mensaje: MSG_SOL };
+    },
+    approveRequest(req) {
+      const u = auth(req); soloAdmin(u); aprobar(u, req);
+      const ex = S.usuarios.find(x => x.c === clean(req.correo).toLowerCase() && pend(x)); if (!ex) throw fail('No se encontró la solicitud (puede que ya la hayan resuelto).');
+      ex.r = 'USUARIO'; ex.a = true; return listas();
+    },
+    rejectRequest(req) {
+      const u = auth(req); soloAdmin(u); aprobar(u, req);
+      const ex = S.usuarios.find(x => x.c === clean(req.correo).toLowerCase() && pend(x)); if (!ex) throw fail('No se encontró la solicitud (puede que ya la hayan resuelto).');
+      S.usuarios = S.usuarios.filter(x => x !== ex); return listas();
     },
     deleteUser(req) {
       const u = auth(req); soloAdmin(u); aprobar(u, req);
-      const c = clean(req.correo).toLowerCase(); const ex = S.usuarios.find(x => x.c === c); if (!ex) throw fail('No se encontró al usuario.');
+      const c = clean(req.correo).toLowerCase(); const ex = S.usuarios.find(x => x.c === c && !pend(x)); if (!ex) throw fail('No se encontró al usuario.');
       if (c === u.c) throw fail('No puedes quitarte a ti mismo.');
       if (!nAdmins(S.usuarios.filter(x => x !== ex))) throw fail('Debe quedar al menos un ADMIN activo.');
-      S.usuarios = S.usuarios.filter(x => x !== ex); return { usuarios: S.usuarios.map(pub) };
+      S.usuarios = S.usuarios.filter(x => x !== ex); return listas();
     }
   };
 

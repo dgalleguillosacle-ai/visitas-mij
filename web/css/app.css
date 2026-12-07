@@ -97,3 +97,7 @@ td.acts{white-space:nowrap}
 .nochart{color:var(--tx2);font-size:13px;padding:24px 0}
 .in:disabled{opacity:.6}
 @media(max-width:900px){#flash{top:116px}}
+
+.lnk{color:#fff;text-decoration:underline;text-underline-offset:3px}.lnk:hover{color:var(--azul)}
+.badge{display:inline-block;min-width:18px;margin-left:6px;padding:0 6px;border-radius:999px;background:var(--ama);color:#0E0E0E;font-size:11px;font-weight:500;line-height:18px;text-align:center}
+#rok{display:none}

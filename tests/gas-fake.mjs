@@ -20,9 +20,12 @@ class Range {
   }
   setValue(v) { return this.setValues(Array.from({ length: this.nr }, () => Array(this.nc).fill(v))); }
   setNumberFormat() { return this; }
+  getValue() { return this.getValues()[0][0]; }
+  setDataValidation(v) { this.sh.validations.push({ r: this.r, c: this.c, nr: this.nr, nc: this.nc, v }); return this; }
 }
 class Sheet {
-  constructor(name) { this.name = name; this.rows = []; }
+  constructor(name) { this.name = name; this.rows = []; this.validations = []; }
+  getMaxRows() { return Math.max(this.rows.length, 1000); }
   getLastRow() { let l = 0; this.rows.forEach((r, i) => { if (r.some(v => !isEmpty(v))) l = i + 1; }); return l; }
   getLastColumn() { let l = 0; this.rows.forEach(r => r.forEach((v, j) => { if (!isEmpty(v)) l = Math.max(l, j + 1); })); return l; }
   getRange(a, b, c, d) {
@@ -51,7 +54,7 @@ export function loadBackend(codePath) {
       computeDigest: (alg, s) => [...crypto.createHash('sha256').update(String(s), 'utf8').digest()].map(b => b > 127 ? b - 256 : b), // bytes con signo, como Apps Script
       getUuid: () => crypto.randomUUID(), formatDate: fmt
     },
-    SpreadsheetApp: { getActive: () => ss, getUi: () => ({}) },
+    SpreadsheetApp: { getActive: () => ss, getUi: () => ({}), newDataValidation: () => { const v = { build() { return { ...v }; }, requireValueInList(list, dd) { v.t = 'list'; v.list = list; return v; }, requireCheckbox() { v.t = 'checkbox'; return v; }, setAllowInvalid(x) { v.allowInvalid = x; return v; } }; return v; } },
     LockService: { getScriptLock: () => ({ waitLock() { out.lockCalls++; }, releaseLock() {} }) },
     CacheService: { getScriptCache: () => ({ get: k => cache.has(k) ? cache.get(k) : null, put: (k, v) => cache.set(k, v), remove: k => cache.delete(k) }) },
     ContentService: { MimeType: { JSON: 'JSON' }, createTextOutput: s => ({ s, setMimeType() { return this; }, getContent() { return this.s; } }) }

@@ -7,7 +7,7 @@
   // [clave, título, campo del registro, ubicación en la planilla]
   const CFG = [['tipo', 'Tipo de visita', 't', 'Columna C'], ['rec', 'Recorrido', 'r', 'Columna I'], ['est', 'Estado', 'e', 'Columna J'], ['lugar', 'Lugar', 'l', 'Columna H'], ['guia', 'Guías', 'gu', 'Columnas K a N'], ['grupo', 'Tipo de grupo', 'tg', 'Columna O'], ['supo', '¿Cómo supo del museo?', 'cs', 'Columna P']];
   const COL = Object.fromEntries(CFG.map(c => [c[0], c[2]]));
-  const S = { D: [], L: {}, me: null, users: [], draft: null, edit: null };
+  const S = { D: [], L: {}, me: null, users: [], sol: [], draft: null, edit: null };
   const isAdmin = () => S.me && S.me.rol === 'ADMIN';
 
   /* ---------- utilidades de interfaz ---------- */
@@ -55,7 +55,7 @@
   /* ---------- sesión ---------- */
   function showLogin(msg) {
     $('app').style.display = 'none'; $('login').style.display = 'flex'; $('lerr').textContent = msg || '';
-    $('mail').value = ''; lPin.clear(); $('lbtn').disabled = false; mClose();
+    $('mail').value = ''; lPin.clear(); $('lbtn').disabled = false; mClose(); showReq(false);
   }
   async function doLogin(ev) {
     if (ev) ev.preventDefault();
@@ -71,18 +71,19 @@
   }
   async function logout() {
     try { await API.call('logout'); } catch (e) { /* da igual: igual se cierra la sesión local */ }
-    API.setToken(''); S.D = []; S.me = null; S.draft = null; S.edit = null; showLogin();
+    API.setToken(''); S.D = []; S.me = null; S.sol = []; S.users = []; S.draft = null; S.edit = null; showLogin();
   }
 
   const normRec = r => Object.assign({ id: '', f: '', h: '', t: '', i: '', a: 0, p: 0, g: 0, l: '', r: '', e: '', gu: [], tg: '', cs: '' }, r, { gu: Array.isArray(r.gu) ? r.gu : [] });
   function applyData(d) {
-    S.me = d.me; S.D = (d.registros || []).map(normRec); S.L = d.listas; S.users = d.usuarios || [];
+    S.me = d.me; S.D = (d.registros || []).map(normRec); S.L = d.listas; S.users = d.usuarios || []; S.sol = d.solicitudes || [];
   }
   async function boot() {
     applyData(await API.call('getData'));
     $('login').style.display = 'none'; $('app').style.display = 'block';
     $('uname').textContent = S.me.nombre || S.me.correo; $('urole').textContent = S.me.rol;
     $('navConf').style.display = isAdmin() ? '' : 'none';
+    updBadge();
     document.querySelectorAll('.admin-col').forEach(x => { x.style.display = isAdmin() ? '' : 'none'; });
     S.draft = null; $('q').value = ''; initF(false); refreshLists(); startNew(); go('dash');
   }
@@ -295,11 +296,25 @@
   }
 
   /* ---------- configuración: usuarios ---------- */
+  function updBadge() { const n = isAdmin() ? S.sol.length : 0, b = $('navBadge'); b.textContent = n; b.style.display = n ? '' : 'none'; b.setAttribute('aria-label', n + ' solicitudes pendientes'); }
+  function renderPend() {
+    $('pendCard').style.display = S.sol.length ? '' : 'none';
+    $('pb').innerHTML = S.sol.map(u => `<tr><td>${esc(u.c)}</td><td>${esc(u.n)}</td><td>${esc(u.sol)}</td><td><div class="ua"><button data-act="papr" data-c="${esc(u.c)}" type="button">Aprobar</button><button class="del" data-act="prej" data-c="${esc(u.c)}" type="button">Rechazar</button></div></td></tr>`).join('');
+  }
+  function pendAsk(correo, aprobar) {
+    const u = S.sol.find(x => x.c === correo); if (!u) return;
+    mOpen({
+      title: aprobar ? 'Aprobar solicitud' : 'Rechazar solicitud', pin: true, okText: aprobar ? 'Aprobar' : 'Rechazar',
+      body: aprobar ? `<p><b>${esc(u.n)}</b> (${esc(u.c)}) quedará como USUARIO y podrá ingresar con el PIN que eligió.</p>` : `<p>Se borrará la solicitud de <b>${esc(u.n)}</b> (${esc(u.c)}). No se le avisará.</p>`,
+      onOk: userCall(aprobar ? 'approveRequest' : 'rejectRequest', () => ({ correo: u.c }), () => aprobar ? `Solicitud de ${u.c} aprobada.` : `Solicitud de ${u.c} rechazada.`)
+    });
+  }
   function renderUsers() {
+    renderPend();
     $('ub').innerHTML = S.users.map(u => `<tr><td>${esc(u.c)}</td><td>${esc(u.n)}</td><td><span class="rl ${u.r === 'ADMIN' ? 'ADMIN' : ''}">${esc(u.r)}</span></td><td class="${u.a ? '' : 'off'}">${u.a ? 'Activo' : 'Inactivo'}</td><td><div class="ua"><button data-act="uedit" data-c="${esc(u.c)}" type="button">Editar</button><button data-act="upin" data-c="${esc(u.c)}" type="button">PIN</button><button class="del" data-act="udel" data-c="${esc(u.c)}" type="button">Quitar</button></div></td></tr>`).join('');
   }
   const admins = () => S.users.filter(u => u.r === 'ADMIN' && u.a).length;
-  function userCall(action, data, ok) { return async pin => { const d = await API.call(action, Object.assign({ approvalPin: pin }, data())); S.users = d.usuarios; renderUsers(); flash(ok()); }; }
+  function userCall(action, data, ok) { return async pin => { const d = await API.call(action, Object.assign({ approvalPin: pin }, data())); S.users = d.usuarios; S.sol = d.solicitudes || []; renderUsers(); updBadge(); flash(ok()); }; }
   function uForm(correo) {
     const e = !!correo, u = e ? S.users.find(x => x.c === correo) : { c: '', n: '', r: 'USUARIO', a: true }; if (!u) return;
     mOpen({
@@ -340,8 +355,27 @@
   }
 
   /* ---------- arranque ---------- */
-  let lPin;
+  let lPin, rPin1, rPin2;
+  function showReq(on) { $('lform').style.display = on ? 'none' : ''; $('rform').style.display = on ? '' : 'none'; if (on) { $('rerr').textContent = ''; $('rok').style.display = 'none'; $('rfields').style.display = ''; $('rmail').focus(); } else $('mail').focus(); }
+  async function doRequest(ev) {
+    ev.preventDefault();
+    const m = $('rmail').value.trim().toLowerCase(), n = $('rname').value.trim(), p = rPin1.get(), p2 = rPin2.get(), er = $('rerr');
+    if (!U.isEmail(m)) { er.textContent = 'Escribe un correo válido.'; return; }
+    if (!n) { er.textContent = 'Escribe tu nombre.'; return; }
+    if (!U.isPin(p)) { er.textContent = 'El PIN debe tener 4 números.'; return; }
+    if (p !== p2) { er.textContent = 'Los dos PIN no coinciden.'; rPin2.clear(); return; }
+    er.textContent = ''; $('rbtn').disabled = true;
+    try {
+      const r = await API.call('requestAccess', { correo: m, nombre: n, pin: p });
+      $('rfields').style.display = 'none'; $('rok').textContent = r.mensaje; $('rok').style.display = 'block';
+      $('rmail').value = ''; $('rname').value = ''; rPin1.clear(); rPin2.clear();
+    } catch (e) { er.textContent = e.message; }
+    $('rbtn').disabled = false;
+  }
   function init() {
+    rPin1 = pinBoxes($('rpin1')); rPin2 = pinBoxes($('rpin2'), () => $('rform').requestSubmit());
+    $('rform').addEventListener('submit', doRequest);
+    $('lreq').onclick = e => { e.preventDefault(); showReq(true); }; $('rback').onclick = e => { e.preventDefault(); showReq(false); };
     lPin = pinBoxes($('lpin'), () => doLogin()); mPin = pinBoxes($('apin'), mAccept);
     $('lform').addEventListener('submit', doLogin);
     if (API.isMock) { const h = $('lhint'); h.style.display = 'block'; h.textContent = 'Modo de prueba con datos inventados. ADMIN: andrea@ejemplo.cl y PIN 1234. USUARIO: guia@ejemplo.cl y PIN 1111.'; }
@@ -351,6 +385,7 @@
     $('mok').onclick = mAccept; $('mcancel').onclick = mClose;
     document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('mbg').style.display === 'flex') mClose(); });
     $('tb').addEventListener('click', e => { const b = e.target.closest('button[data-act]'); if (!b || !isAdmin()) return; if (b.dataset.act === 'edit') startEdit(b.dataset.id); else askDelete(b.dataset.id); });
+    $('pb').addEventListener('click', e => { const b = e.target.closest('button[data-act]'); if (b && isAdmin()) pendAsk(b.dataset.c, b.dataset.act === 'papr'); });
     $('ub').addEventListener('click', e => { const b = e.target.closest('button[data-act]'); if (!b) return; ({ uedit: uForm, upin: uPin, udel: uDel })[b.dataset.act](b.dataset.c); });
     $('btnNewUser').onclick = () => uForm();
     $('btnGuardar').onclick = guardar; $('btnCancelEdit').onclick = () => { startNew(); go('reg'); };

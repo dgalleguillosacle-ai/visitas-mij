@@ -45,6 +45,10 @@ var MAX_FALLOS = 5;
 var BLOQUEO_SEG = 15 * 60;
 var SESION_SEG = 6 * 60 * 60;
 var MAX_BODY = 200000;
+var SOL_MAX_CORREO_HORA = 3;   // solicitudes de acceso por correo por hora
+var SOL_MAX_GLOBAL_HORA = 20;  // solicitudes de acceso en total por hora
+var SOL_VENTANA_SEG = 60 * 60;
+var MSG_SOLICITUD = 'Si el correo no estaba registrado, tu solicitud quedó enviada. Andrea te avisará cuando esté aprobada.';
 
 // ---------------------------------------------------------------- Errores y utilidades puras
 function appError_(msg, code) {
@@ -183,10 +187,15 @@ function instalarColumnas_() {
     var u = ss.getSheetByName(HOJA_USUARIOS);
     if (!u) {
       u = ss.insertSheet(HOJA_USUARIOS);
-      u.getRange(1, 1, 1, 5).setValues([['CORREO', 'NOMBRE', 'PIN_HASH', 'ROL', 'ACTIVO']]);
+      u.getRange(1, 1, 1, 6).setValues([['CORREO', 'NOMBRE', 'PIN_HASH', 'ROL', 'ACTIVO', 'SOLICITADO EL']]);
       avisos.push('Hoja USUARIOS creada');
     }
     u.getRange('C:C').setNumberFormat('@');
+    if (normHeader_(u.getRange(1, 6).getValue()) !== 'SOLICITADO EL') { u.getRange(1, 6).setValue('SOLICITADO EL'); avisos.push('Columna SOLICITADO EL creada en USUARIOS'); }
+    var filas = Math.max(u.getMaxRows() - 1, 1);
+    u.getRange(2, 4, filas, 1).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(['ADMIN', 'USUARIO'], true).setAllowInvalid(false).build());
+    u.getRange(2, 5, filas, 1).setDataValidation(SpreadsheetApp.newDataValidation().requireCheckbox().build());
+    avisos.push('Validaciones de ROL y ACTIVO aplicadas en USUARIOS');
     return avisos.join('\n');
   });
 }
@@ -390,15 +399,27 @@ function findInList_(list, v) {
 function readUsers_(sh) {
   var last = sh.getLastRow(), out = [];
   if (last < 2) return out;
-  var vals = sh.getRange(2, 1, last - 1, 5).getValues();
+  var vals = sh.getRange(2, 1, last - 1, 6).getValues();
   vals.forEach(function (r, i) {
     var c = cleanStr_(r[0]).toLowerCase();
     if (!c) return;
-    out.push({ row: i + 2, c: c, n: cleanStr_(r[1]), hash: String(r[2] || ''), r: String(r[3]).trim().toUpperCase() === 'ADMIN' ? 'ADMIN' : 'USUARIO', a: toBool_(r[4]) });
+    var rol = String(r[3]).trim().toUpperCase();
+    out.push({ row: i + 2, c: c, n: cleanStr_(r[1]), hash: String(r[2] || ''), r: rol === 'ADMIN' || rol === 'USUARIO' ? rol : '', a: toBool_(r[4]), sol: cellDateTime_(r[5]) });
   });
   return out;
 }
+/** Fila de una solicitud de acceso pendiente: sin rol y sin activar. */
+function isPending_(u) { return u.r === '' && !u.a; }
 function publicUser_(u) { return { c: u.c, n: u.n, r: u.r, a: u.a }; } // JAMAS incluye el hash
+function publicRequest_(u) { return { c: u.c, n: u.n, sol: u.sol }; }
+/** Usuarios (sin pendientes) y solicitudes pendientes, listos para enviar al ADMIN. */
+function userLists_(sh) {
+  var us = readUsers_(sh);
+  return {
+    usuarios: us.filter(function (u) { return !isPending_(u); }).map(publicUser_),
+    solicitudes: us.filter(isPending_).map(publicRequest_)
+  };
+}
 function countAdmins_(users) { return users.filter(function (u) { return u.r === 'ADMIN' && u.a; }).length; }
 
 // ---------------------------------------------------------------- Bloqueo de escritura
@@ -432,7 +453,9 @@ function login_(req) {
   var user = null;
   readUsers_(usersSheet_()).forEach(function (u) { if (u.c === correo) user = u; });
   var ok = verifyPin_(pin, user ? user.hash : ''); // con usuario inexistente también calcula el hash
-  if (!user || !user.a || !ok) { registerFail_(correo); throw appError_('Correo o PIN incorrecto'); }
+  // Solo se revela "pendiente" a quien acierta el PIN que él mismo eligió; todo lo demás es genérico.
+  if (user && ok && isPending_(user)) { clearFails_(correo); throw appError_('Tu solicitud está pendiente de aprobación', 'PENDING'); }
+  if (!user || !user.a || !user.r || !ok) { registerFail_(correo); throw appError_('Correo o PIN incorrecto'); }
   clearFails_(correo);
   var token = newToken_();
   CacheService.getScriptCache().put('s_' + token, JSON.stringify({ c: correo }), SESION_SEG);
@@ -448,7 +471,7 @@ function auth_(req) {
   if (!raw) throw bad;
   var c = JSON.parse(raw).c, user = null;
   readUsers_(usersSheet_()).forEach(function (u) { if (u.c === c) user = u; });
-  if (!user || !user.a) { CacheService.getScriptCache().remove('s_' + token); throw bad; }
+  if (!user || !user.a || !user.r) { CacheService.getScriptCache().remove('s_' + token); throw bad; }
   return user;
 }
 function needAdmin_(user) { if (user.r !== 'ADMIN') throw appError_('No tienes permiso para hacer esto.', 'PERM'); }
@@ -531,7 +554,7 @@ function getData_(req) {
     registros: rd.recs.map(publicRec_),
     listas: readLists_()
   };
-  if (user.r === 'ADMIN') data.usuarios = readUsers_(usersSheet_()).map(publicUser_);
+  if (user.r === 'ADMIN') { var ul = userLists_(usersSheet_()); data.usuarios = ul.usuarios; data.solicitudes = ul.solicitudes; }
   return data;
 }
 
@@ -655,6 +678,7 @@ function saveUser_(req) {
   return withLock_(function () {
     var sh = usersSheet_(), us = readUsers_(sh), ex = null;
     us.forEach(function (u) { if (u.c === c) ex = u; });
+    if (ex && isPending_(ex) && req.crear !== true) ex = null; // las solicitudes se gestionan con approveRequest/rejectRequest
     if (req.crear === true) {
       if (ex) throw appError_('Ese correo ya existe.');
       if (!isPin_(req.pin)) throw appError_('El PIN inicial debe tener 4 números.');
@@ -668,7 +692,7 @@ function saveUser_(req) {
       sh.getRange(ex.row, 2).setValue(cellStr_(n));
       sh.getRange(ex.row, 4, 1, 2).setValues([[rol, act]]);
     }
-    return { usuarios: readUsers_(sh).map(publicUser_) };
+    return userLists_(sh);
   });
 }
 
@@ -679,11 +703,11 @@ function resetPin_(req) {
   if (!isPin_(req.pin)) throw appError_('El PIN nuevo debe tener 4 números.');
   return withLock_(function () {
     var sh = usersSheet_(), ex = null;
-    readUsers_(sh).forEach(function (u) { if (u.c === c) ex = u; });
+    readUsers_(sh).forEach(function (u) { if (u.c === c && !isPending_(u)) ex = u; });
     if (!ex) throw appError_('No se encontró al usuario.');
     sh.getRange(ex.row, 3).setNumberFormat('@').setValue(makePinHash_(req.pin));
     clearFails_(c);
-    return { usuarios: readUsers_(sh).map(publicUser_) };
+    return userLists_(sh);
   });
 }
 
@@ -694,11 +718,63 @@ function deleteUser_(req) {
   if (c === user.c) throw appError_('No puedes quitarte a ti mismo.');
   return withLock_(function () {
     var sh = usersSheet_(), us = readUsers_(sh), ex = null;
-    us.forEach(function (u) { if (u.c === c) ex = u; });
+    us.forEach(function (u) { if (u.c === c && !isPending_(u)) ex = u; });
     if (!ex) throw appError_('No se encontró al usuario.');
     if (!countAdmins_(us.filter(function (u) { return u !== ex; }))) throw appError_('Debe quedar al menos un ADMIN activo.');
     sh.deleteRow(ex.row);
-    return { usuarios: readUsers_(sh).map(publicUser_) };
+    return userLists_(sh);
+  });
+}
+
+/** Solicitud de acceso pública (sin sesión). La respuesta es idéntica exista o no el correo. */
+function requestAccess_(req) {
+  var correo = cleanStr_(req.correo).toLowerCase(), nombre = cleanStr_(req.nombre), pin = typeof req.pin === 'string' ? req.pin : '';
+  if (!isEmail_(correo)) throw appError_('El correo no es válido.');
+  if (!nombre) throw appError_('Falta el nombre.');
+  if (!isPin_(pin)) throw appError_('El PIN debe tener 4 números.');
+  var hash = makePinHash_(pin); // se calcula siempre, para que el tiempo de respuesta no delate si el correo existe
+  return withLock_(function () {
+    var cache = CacheService.getScriptCache();
+    var kc = 'rq_' + sha256Hex_(correo).slice(0, 32), kg = 'rq_global';
+    var nc = parseInt(cache.get(kc), 10) || 0, ng = parseInt(cache.get(kg), 10) || 0;
+    if (nc >= SOL_MAX_CORREO_HORA || ng >= SOL_MAX_GLOBAL_HORA) throw appError_('Hay demasiadas solicitudes por ahora. Intenta de nuevo más tarde.', 'RATE');
+    cache.put(kc, String(nc + 1), SOL_VENTANA_SEG);
+    cache.put(kg, String(ng + 1), SOL_VENTANA_SEG);
+    var sh = usersSheet_(), existe = false;
+    readUsers_(sh).forEach(function (u) { if (u.c === correo) existe = true; });
+    if (!existe) {
+      var row = Math.max(sh.getLastRow(), 1) + 1;
+      sh.getRange(row, 3).setNumberFormat('@');
+      sh.getRange(row, 1, 1, 6).setValues([[cellStr_(correo), cellStr_(nombre), hash, '', false, new Date()]]);
+    }
+    return { mensaje: MSG_SOLICITUD };
+  });
+}
+
+function findPending_(sh, correo) {
+  var ex = null;
+  readUsers_(sh).forEach(function (u) { if (u.c === correo && isPending_(u)) ex = u; });
+  if (!ex) throw appError_('No se encontró la solicitud (puede que ya la hayan resuelto).');
+  return ex;
+}
+function approveRequest_(req) {
+  var user = auth_(req); needAdmin_(user);
+  verifyApproval_(req, user);
+  var c = cleanStr_(req.correo).toLowerCase();
+  return withLock_(function () {
+    var sh = usersSheet_(), ex = findPending_(sh, c);
+    sh.getRange(ex.row, 4, 1, 2).setValues([['USUARIO', true]]);
+    return userLists_(sh);
+  });
+}
+function rejectRequest_(req) {
+  var user = auth_(req); needAdmin_(user);
+  verifyApproval_(req, user);
+  var c = cleanStr_(req.correo).toLowerCase();
+  return withLock_(function () {
+    var sh = usersSheet_(), ex = findPending_(sh, c);
+    sh.deleteRow(ex.row);
+    return userLists_(sh);
   });
 }
 
@@ -710,7 +786,8 @@ function logout_(req) {
 // ---------------------------------------------------------------- Enrutador HTTP
 var ACCIONES = {
   login: login_, logout: logout_, getData: getData_, addRecord: addRecord_, updateRecord: updateRecord_,
-  deleteRecord: deleteRecord_, saveLists: saveLists_, saveUser: saveUser_, resetPin: resetPin_, deleteUser: deleteUser_
+  deleteRecord: deleteRecord_, saveLists: saveLists_, saveUser: saveUser_, resetPin: resetPin_, deleteUser: deleteUser_,
+  requestAccess: requestAccess_, approveRequest: approveRequest_, rejectRequest: rejectRequest_
 };
 
 function route_(req) {
