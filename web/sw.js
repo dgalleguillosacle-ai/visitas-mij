@@ -1,7 +1,10 @@
 // Service worker de Visitas MIJ.
 // Solo guarda en caché archivos estáticos (la app, Chart.js y la tipografía).
+// Todas las rutas son relativas: funciona en cualquier subcarpeta (GitHub Pages o hosting propio).
 // Nunca toca la API: las peticiones POST o a otros dominios no listados pasan directo a la red.
-const CACHE = 'visitas-mij-v1';
+// Sube este número en cada publicación para forzar la actualización de los archivos en caché.
+const CACHE_VERSION = 1;
+const CACHE = 'visitas-mij-v' + CACHE_VERSION;
 const SHELL = ['./', 'index.html', 'css/app.css', 'js/config.js', 'js/util.js', 'js/api-mock.js', 'js/api.js', 'js/charts.js', 'js/app.js', 'manifest.webmanifest', 'assets/logo-blanco.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 const STATIC_HOSTS = ['cdnjs.cloudflare.com', 'fonts.googleapis.com', 'fonts.gstatic.com'];
 

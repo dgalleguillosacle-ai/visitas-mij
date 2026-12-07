@@ -84,7 +84,7 @@
     $('uname').textContent = S.me.nombre || S.me.correo; $('urole').textContent = S.me.rol;
     $('navConf').style.display = isAdmin() ? '' : 'none';
     document.querySelectorAll('.admin-col').forEach(x => { x.style.display = isAdmin() ? '' : 'none'; });
-    S.draft = null; initF(false); refreshLists(); startNew(); go('dash');
+    S.draft = null; $('q').value = ''; initF(false); refreshLists(); startNew(); go('dash');
   }
 
   /* ---------- navegación ---------- */
