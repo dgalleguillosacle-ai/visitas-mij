@@ -1,0 +1,15 @@
+{
+  "name": "Visitas MIJ",
+  "short_name": "Visitas MIJ",
+  "description": "Registro y dashboard de visitas del Museo Judío de Chile",
+  "lang": "es-CL",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0E0E0E",
+  "theme_color": "#0E0E0E",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}
