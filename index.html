@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="es-CL">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Visitas MIJ</title>
+<meta name="theme-color" content="#0E0E0E">
+<meta name="description" content="Registro y dashboard de visitas del Museo Judío de Chile">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="Visitas MIJ">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/app.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+</head>
+<body>
+
+<section id="login">
+ <form class="lbox" id="lform" autocomplete="off" novalidate>
+  <img class="logo" src="assets/logo-blanco.svg" alt="Museo Judío de Chile">
+  <h1>Registro de visitas</h1>
+  <p>Ingresa con tu correo y tu PIN de 4 dígitos.</p>
+  <div class="f"><label class="lbl" for="mail">Correo</label><input class="in" id="mail" type="email" placeholder="nombre@ejemplo.cl" autocomplete="username" autocapitalize="off"></div>
+  <div class="f"><label class="lbl">PIN</label>
+   <div class="pin" id="lpin"><input class="in" maxlength="1" inputmode="numeric" pattern="[0-9]*" type="password" aria-label="PIN, dígito 1"><input class="in" maxlength="1" inputmode="numeric" pattern="[0-9]*" type="password" aria-label="PIN, dígito 2"><input class="in" maxlength="1" inputmode="numeric" pattern="[0-9]*" type="password" aria-label="PIN, dígito 3"><input class="in" maxlength="1" inputmode="numeric" pattern="[0-9]*" type="password" aria-label="PIN, dígito 4"></div></div>
+  <div class="err" id="lerr" role="alert"></div>
+  <button class="btn" id="lbtn" type="submit">Ingresar</button>
+  <p class="hint" id="lhint" style="display:none"></p>
+  <p class="hint"><a href="#" id="lreq" class="lnk">¿No tienes acceso? Solicítalo</a></p>
+ </form>
+ <form class="lbox" id="rform" autocomplete="off" novalidate style="display:none">
+  <img class="logo" src="assets/logo-blanco.svg" alt="Museo Judío de Chile">
+  <h1>Solicitar acceso</h1>
+  <p>Completa tus datos y elige un PIN de 4 números. Andrea revisará tu solicitud.</p>
+  <div id="rfields">
+   <div class="f"><label class="lbl" for="rmail">Correo</label><input class="in" id="rmail" type="email" maxlength="200" placeholder="nombre@ejemplo.cl" autocapitalize="off"></div>
+   <div class="f"><label class="lbl" for="rname">Nombre</label><input class="in" id="rname" maxlength="200" autocomplete="name"></div>
+   <div class="f"><label class="lbl">PIN (4 números)</label><div class="pin" id="rpin1"><input class="in" maxlength="1" inputmode="numeric" pattern="[0-9]*" type="password" aria-label="PIN, dígito 1"><input class="in" maxlength="1" inputmode="numeric" pattern="[0-9]*" type="password" aria-label="PIN, dígito 2"><input class="in" maxlength="1" inputmode="numeric" pattern="[0-9]*" type="password" aria-label="PIN, dígito 3"><input class="in" maxlength="1" inputmode="numeric" pattern="[0-9]*" type="password" aria-label="PIN, dígito 4"></div></div>
+   <div class="f"><label class="lbl">Repite el PIN</label><div class="pin" id="rpin2"><input class="in" maxlength="1" inputmode="numeric" pattern="[0-9]*" type="password" aria-label="Confirmación, dígito 1"><input class="in" maxlength="1" inputmode="numeric" pattern="[0-9]*" type="password" aria-label="Confirmación, dígito 2"><input class="in" maxlength="1" inputmode="numeric" pattern="[0-9]*" type="password" aria-label="Confirmación, dígito 3"><input class="in" maxlength="1" inputmode="numeric" pattern="[0-9]*" type="password" aria-label="Confirmación, dígito 4"></div></div>
+   <div class="err" id="rerr" role="alert"></div>
+   <button class="btn" id="rbtn" type="submit">Enviar solicitud</button>
+  </div>
+  <div class="ok" id="rok" role="status" style="margin-top:8px"></div>
+  <p class="hint"><a href="#" id="rback" class="lnk">Volver a ingresar</a></p>
+ </form>
+</section>
+
+<section id="app">
+ <header>
+  <img class="logo" src="assets/logo-blanco.svg" alt="Museo Judío de Chile">
+  <nav>
+   <button class="on" data-v="dash">Dashboard</button>
+   <button data-v="reg">Registros</button>
+   <button data-v="nuevo">Nuevo registro</button>
+   <button data-v="conf" id="navConf" style="display:none">Configuración<span class="badge" id="navBadge" style="display:none"></span></button>
+  </nav>
+  <span class="user" id="uname"></span><span class="role" id="urole"></span>
+  <button class="btn pill" id="btnSalir" type="button">Salir</button>
+ </header>
+ <main>
+  <div class="ok" id="flash" role="status"></div>
+
+  <div class="filters" id="filters">
+   <div class="f"><label class="lbl" for="fA">Año</label><select class="in" id="fA"></select></div>
+   <div class="f"><label class="lbl" for="fT">Tipo de visita</label><select class="in" id="fT"></select></div>
+   <div class="f"><label class="lbl" for="fL">Lugar</label><select class="in" id="fL"></select></div>
+   <div class="f"><label class="lbl" for="fR">Recorrido</label><select class="in" id="fR"></select></div>
+   <div class="f"><label class="lbl" for="fE">Estado</label><select class="in" id="fE"></select></div>
+  </div>
+
+  <div id="v-dash">
+   <div class="kpis" id="kpis"></div>
+   <div class="grid">
+    <div class="c s8"><h3>Visitas mensuales</h3><div class="sub">Cantidad de visitas agendadas por mes</div><div class="cv"><canvas id="ch1"></canvas></div></div>
+    <div class="c s4"><h3>Indicador de cumplimiento</h3><div class="sub">Estado de las visitas</div><div class="cv"><canvas id="ch2"></canvas></div></div>
+    <div class="c s12"><h3>Personas por mes</h3><div class="sub">Público general, alumnos y profesores</div><div class="cv"><canvas id="ch3"></canvas></div></div>
+    <div class="c s4"><h3>Tipo de visita</h3><div class="sub">Distribución por segmento</div><div class="cv"><canvas id="ch4"></canvas></div></div>
+    <div class="c s4"><h3>Recorrido frecuente</h3><div class="sub">Visitas por recorrido</div><div class="cv"><canvas id="ch5"></canvas></div></div>
+    <div class="c s4 new"><h3>Carga por guía <span class="tag">NUEVO</span></h3><div class="sub">Visitas completadas por guía</div><div class="cv"><canvas id="ch6"></canvas></div></div>
+    <div class="c s6"><h3>Ranking alumnos</h3><div class="sub">Instituciones con más alumnos</div><div class="cv" style="height:320px"><canvas id="ch7"></canvas></div></div>
+    <div class="c s6"><h3>Ranking de visitas</h3><div class="sub">Instituciones con más visitas</div><div class="cv" style="height:320px"><canvas id="ch8"></canvas></div></div>
+    <div class="c s8 new"><h3>Comparación entre años <span class="tag">NUEVO</span></h3><div class="sub">Personas atendidas por mes, un año contra otro</div><div class="cv"><canvas id="ch9"></canvas></div></div>
+    <div class="c s4 new"><h3>Cancelaciones por día <span class="tag">NUEVO</span></h3><div class="sub">% de visitas canceladas o no llegó, según día</div><div class="cv"><canvas id="ch10"></canvas></div></div>
+   </div>
+   <div class="nochart" id="nochart" style="display:none">No se pudo cargar la librería de gráficos (Chart.js). Revisa tu conexión a internet y recarga la página.</div>
+  </div>
+
+  <div id="v-reg" style="display:none">
+   <div class="filters"><div class="f" style="flex:1"><label class="lbl" for="q">Buscar institución o guía</label><input class="in" id="q" placeholder="Ej: Instituto Hebreo"></div></div>
+   <div class="tw"><table><thead><tr><th>Fecha</th><th>Hora</th><th>Tipo</th><th>Institución</th><th>Alum</th><th>Prof</th><th>Gral</th><th>Lugar</th><th>Recorrido</th><th>Estado</th><th>Guías</th><th class="admin-col" style="display:none"></th></tr></thead><tbody id="tb"></tbody></table></div>
+   <div class="sub" id="regc" style="margin-top:8px;color:var(--tx2);font-size:12px"></div>
+  </div>
+
+  <div id="v-conf" style="display:none">
+   <p class="cfintro">Edita las opciones que aparecen en los formularios y filtros. Los cambios se guardan en la hoja LISTAS cuando presionas «Guardar cambios». Si renombras una opción, también se actualizan los registros que la usan.</p>
+   <div class="cfc" id="pendCard" style="margin-bottom:12px;display:none">
+    <h3>Solicitudes pendientes</h3><div class="sub">Personas que pidieron acceso. Aprobar las deja como USUARIO; rechazar borra la solicitud. Pide tu PIN.</div>
+    <div class="tw" style="max-height:none"><table><thead><tr><th>Correo</th><th>Nombre</th><th>Solicitado</th><th style="width:170px"></th></tr></thead><tbody id="pb"></tbody></table></div>
+   </div>
+   <div class="cfc" style="margin-bottom:12px">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><div><h3>Usuarios</h3><div class="sub">Hoja USUARIOS · cada cambio pide tu PIN de ingreso</div></div><button class="btn pill" id="btnNewUser" type="button">+ Nuevo usuario</button></div>
+    <div class="tw" style="max-height:none"><table><thead><tr><th>Correo</th><th>Nombre</th><th>Rol</th><th>Estado</th><th style="width:170px"></th></tr></thead><tbody id="ub"></tbody></table></div>
+   </div>
+   <div class="savebar"><button class="btn sm" id="btnSaveLists" type="button" disabled>Guardar cambios</button><button class="btn ghost" id="btnDiscard" type="button" disabled>Descartar</button><span class="dirty" id="dirty"></span></div>
+   <div class="cfgrid" id="cfgrid"></div>
+  </div>
+
+  <div id="v-nuevo" style="display:none">
+   <h3 id="ftitle" style="font-weight:500;font-size:18px;margin-bottom:16px">Nuevo registro</h3>
+   <div class="form">
+    <div class="f"><label class="lbl" for="nF">Fecha</label><input class="in" type="date" id="nF"></div>
+    <div class="f"><label class="lbl" for="nH">Horario</label><input class="in" type="time" id="nH" value="10:00"></div>
+    <div class="f"><label class="lbl" for="nT">Tipo de visita</label><select class="in" id="nT"></select></div>
+    <div class="f"><label class="lbl" for="nL">Lugar</label><select class="in" id="nL"></select></div>
+    <div class="f"><label class="lbl" for="nTG">Tipo de grupo</label><select class="in" id="nTG"><option value="">—</option></select></div>
+    <div class="f"><label class="lbl" for="nCS">¿Cómo supo del museo?</label><select class="in" id="nCS"><option value="">—</option></select></div>
+    <div class="f full"><label class="lbl" for="nI">Nombre institución</label><div class="acw"><input class="in" id="nI" maxlength="200" autocomplete="off" placeholder="Escribe cualquier palabra del nombre"><div class="ac" id="ac"></div></div></div>
+    <div class="f"><label class="lbl" for="nA">Alumnos</label><input class="in" type="number" min="0" id="nA" value="0"></div>
+    <div class="f"><label class="lbl" for="nP">Profesores</label><input class="in" type="number" min="0" id="nP" value="0"></div>
+    <div class="f"><label class="lbl" for="nG">Público general</label><input class="in" type="number" min="0" id="nG" value="0"></div>
+    <div class="f"><label class="lbl" for="nR">Recorrido</label><select class="in" id="nR"></select></div>
+    <div class="f"><label class="lbl" for="nE">Estado</label><select class="in" id="nE"></select></div>
+    <div class="f full"><label class="lbl">Guías (máx. 4)</label><div class="chips" id="nGu"></div></div>
+    <div class="f full err" id="nerr" role="alert"></div>
+    <div class="f full" style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm" id="btnGuardar" type="button">Guardar registro</button><button class="btn ghost" id="btnCancelEdit" type="button" style="display:none">Cancelar edición</button></div>
+   </div>
+  </div>
+ </main>
+</section>
+
+<div class="mbg" id="mbg"><div class="mod" role="dialog" aria-modal="true" aria-labelledby="mt"><h3 id="mt"></h3><div id="mbody"></div>
+ <div class="f" id="mpinrow" style="margin-top:16px"><label class="lbl">Tu PIN para aprobar</label><div class="pin" id="apin"><input class="in" maxlength="1" inputmode="numeric" pattern="[0-9]*" type="password" aria-label="PIN, dígito 1"><input class="in" maxlength="1" inputmode="numeric" pattern="[0-9]*" type="password" aria-label="PIN, dígito 2"><input class="in" maxlength="1" inputmode="numeric" pattern="[0-9]*" type="password" aria-label="PIN, dígito 3"><input class="in" maxlength="1" inputmode="numeric" pattern="[0-9]*" type="password" aria-label="PIN, dígito 4"></div></div>
+ <div class="err" id="merr" role="alert"></div>
+ <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn pill" style="border-color:#5C5C5C" id="mcancel" type="button">Cancelar</button><button class="btn" style="width:auto" id="mok" type="button">Aprobar</button></div></div></div>
+
+<script src="js/config.js"></script>
+<script src="js/util.js"></script>
+<script src="js/api-mock.js"></script>
+<script src="js/api.js"></script>
+<script src="js/charts.js"></script>
+<script src="js/app.js"></script>
+<script>
+if('serviceWorker' in navigator&&location.protocol!=='file:'){window.addEventListener('load',()=>navigator.serviceWorker.register('sw.js',{scope:'./'}).catch(()=>{}))}
+</script>
+</body>
+</html>
