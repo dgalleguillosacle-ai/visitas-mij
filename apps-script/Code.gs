@@ -230,7 +230,7 @@ function upsertAdmin_(correo, nombre, pin) {
     sh.getRange(ex.row, 3).setNumberFormat('@').setValue(hash);
     sh.getRange(ex.row, 4, 1, 2).setValues([['ADMIN', true]]);
   } else {
-    var row = Math.max(sh.getLastRow(), 1) + 1;
+    var row = nextUserRow_(sh);
     sh.getRange(row, 3).setNumberFormat('@');
     sh.getRange(row, 1, 1, 5).setValues([[cellStr_(correo), cellStr_(nombre), hash, 'ADMIN', true]]);
   }
@@ -243,6 +243,13 @@ function sheet_(name) {
   var sh = ss_().getSheetByName(name);
   if (!sh) throw appError_('Falta la hoja ' + name + '. Ejecuta el menú App Visitas > Instalar / reparar columnas.');
   return sh;
+}
+/** Primera fila libre según la columna CORREO (la casilla de ACTIVO llena la columna E con FALSE, así que getLastRow no sirve). */
+function nextUserRow_(sh) {
+  var n = Math.max(sh.getLastRow() - 1, 0), last = 1;
+  if (n) { var a = sh.getRange(2, 1, n, 1).getValues(); for (var i = a.length - 1; i >= 0; i--) if (String(a[i][0]).trim()) { last = i + 2; break; } }
+  if (last + 1 > sh.getMaxRows()) sh.insertRowsAfter(sh.getMaxRows(), 1);
+  return last + 1;
 }
 function usersSheet_() { return sheet_(HOJA_USUARIOS); }
 
@@ -682,7 +689,7 @@ function saveUser_(req) {
     if (req.crear === true) {
       if (ex) throw appError_('Ese correo ya existe.');
       if (!isPin_(req.pin)) throw appError_('El PIN inicial debe tener 4 números.');
-      var row = Math.max(sh.getLastRow(), 1) + 1;
+      var row = nextUserRow_(sh);
       sh.getRange(row, 3).setNumberFormat('@');
       sh.getRange(row, 1, 1, 5).setValues([[cellStr_(c), cellStr_(n), makePinHash_(req.pin), rol, act]]);
     } else {
@@ -743,7 +750,7 @@ function requestAccess_(req) {
     var sh = usersSheet_(), existe = false;
     readUsers_(sh).forEach(function (u) { if (u.c === correo) existe = true; });
     if (!existe) {
-      var row = Math.max(sh.getLastRow(), 1) + 1;
+      var row = nextUserRow_(sh);
       sh.getRange(row, 3).setNumberFormat('@');
       sh.getRange(row, 1, 1, 6).setValues([[cellStr_(correo), cellStr_(nombre), hash, '', false, new Date()]]);
     }

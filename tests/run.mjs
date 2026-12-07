@@ -84,6 +84,19 @@ const login = (b, correo, pin) => b.call({ action: 'login', correo, pin });
 const as = (b, tk) => (action, data = {}) => b.call({ action, token: tk, ...data });
 const rec = (o = {}) => ({ f: '2026-06-01', h: '11:00', t: 'Colegio', i: 'Colegio Nuevo', a: 20, p: 2, g: 0, l: 'MUSEO', r: 'HISTORIA', e: 'PENDIENTE', gu: ['AA'], tg: '', cs: '', ...o });
 
+test('USUARIOS con casillas FALSE en toda la columna E: ADMIN y solicitudes van a la fila 2, 3…', () => {
+  const b = loadBackend(CODE);
+  b.ss.insertSheet('REGISTRO').rows.push(HEAD.slice()); b.ss.insertSheet('LISTAS');
+  const usr = b.ss.insertSheet('USUARIOS');
+  usr.rows.push(['CORREO', 'NOMBRE', 'PIN_HASH', 'ROL', 'ACTIVO', 'SOLICITADO EL']);
+  for (let i = 0; i < 999; i++) usr.rows.push(['', '', '', '', false, '']); // como deja requireCheckbox
+  b.run("upsertAdmin_('admin@ejemplo.cl','Admin','1234')");
+  assert.equal(usr.rows[1][0], 'admin@ejemplo.cl');
+  b.call({ action: 'requestAccess', correo: 'nuevo@ejemplo.cl', nombre: 'Nuevo', pin: '5555' });
+  assert.equal(usr.rows[2][0], 'nuevo@ejemplo.cl');
+  assert.ok(login(b, 'admin@ejemplo.cl', '1234').ok);
+});
+
 test('PIN: hash = SHA-256 iterado 1000 veces sobre salt+pin (equivale a implementación independiente)', () => {
   const b = fresh(); const salt = 'ab'.repeat(16);
   const got = b.run(`hashPin_('4821','${salt}')`);

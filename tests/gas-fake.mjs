@@ -33,6 +33,7 @@ class Sheet {
     return new Range(this, a, b, c || 1, d || 1);
   }
   deleteRow(r) { this.rows.splice(r - 1, 1); }
+  insertRowsAfter(r, n) { while (this.rows.length < r) this.rows.push([]); this.rows.splice(r, 0, ...Array.from({ length: n }, () => [])); }
 }
 
 export function loadBackend(codePath) {
