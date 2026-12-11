@@ -37,6 +37,10 @@ def main():
         with sync_playwright() as pw:
             br = pw.chromium.launch()
             ctx = br.new_context(viewport={'width': 1400, 'height': 1000}, service_workers='block')
+            # config.js real apunta a la planilla: el test fuerza el modo mock
+            ctx.route(re.compile(r'.*/js/config\.js$'), lambda r: r.fulfill(body="window.APP_CONFIG={API_URL:'mock'};", content_type='application/javascript'))
+            # permite simular una caída de red solo en `resume` (bandera en localStorage)
+            ctx.add_init_script("""Object.defineProperty(window,'MOCK_API',{configurable:true,set(v){const h=v.handle;v.handle=async r=>{if(r.action==='resume'&&localStorage.getItem('x_net')==='1')return {ok:false,error:'No se pudo conectar con el servidor. Revisa tu conexión a internet.',code:'NET'};return h.call(v,r)};Object.defineProperty(window,'MOCK_API',{value:v,writable:true,configurable:true})}})""")
             ctx.route(re.compile(r'https://cdnjs\.cloudflare\.com/.*chart.*\.js'), lambda r: r.fulfill(path=str(CHARTJS), content_type='application/javascript'))
             ctx.route(re.compile(r'https://fonts\.(googleapis|gstatic)\.com/.*'), lambda r: r.fulfill(status=200, body='', content_type='text/css'))
             page = ctx.new_page()
@@ -207,6 +211,31 @@ def main():
             # --- Usuario creado puede entrar con su PIN ---
             login(page, 'nuevo@ejemplo.cl', '5555'); expect(page.locator('#urole')).to_have_text('USUARIO'); step('el usuario recién creado inicia sesión con su PIN')
             page.click('#btnSalir')
+
+            # --- Recordar el ingreso en este dispositivo ---
+            assert page.is_checked('#lrem'); assert page.input_value('#mail') == 'nuevo@ejemplo.cl'  # el correo quedó precargado
+            login(page, 'andrea@ejemplo.cl', '1234'); expect(page.locator('#app')).to_be_visible()
+            assert page.evaluate("localStorage.getItem('mij_dev')"); assert page.evaluate("localStorage.getItem('mij_email')") == 'andrea@ejemplo.cl'
+            page.reload(wait_until='domcontentloaded')
+            assert not page.locator('#login').is_visible()  # sin flash del formulario
+            expect(page.locator('#app')).to_be_visible(); expect(page.locator('#urole')).to_have_text('ADMIN'); assert not page.locator('#login').is_visible()
+            step('recordarme: al recargar entra directo, sin formulario')
+            page.click('#btnSalir'); expect(page.locator('#login')).to_be_visible(); assert page.evaluate("localStorage.getItem('mij_dev')") is None
+            page.reload(); expect(page.locator('#login')).to_be_visible(); assert page.input_value('#mail') == 'andrea@ejemplo.cl'; expect(page.locator('#app')).to_be_hidden()
+            step('Salir borra el dispositivo; al recargar sale el formulario con el correo precargado')
+            page.uncheck('#lrem'); login(page, 'andrea@ejemplo.cl', '1234'); expect(page.locator('#app')).to_be_visible()
+            assert page.evaluate("localStorage.getItem('mij_dev')") is None
+            page.reload(); expect(page.locator('#login')).to_be_visible(); assert page.input_value('#mail') == 'andrea@ejemplo.cl'
+            step('sin la casilla: al recargar pide el PIN otra vez (correo precargado)')
+            page.check('#lrem'); login(page, 'andrea@ejemplo.cl', '1234'); expect(page.locator('#app')).to_be_visible()
+            page.evaluate("localStorage.setItem('x_net','1')"); page.reload()
+            expect(page.locator('#sretry')).to_be_visible(); expect(page.locator('#smsg')).to_contain_text('No se pudo conectar')
+            assert page.evaluate("localStorage.getItem('mij_dev')"); expect(page.locator('#login')).to_be_hidden()
+            page.evaluate("localStorage.removeItem('x_net')"); page.click('#sretry'); expect(page.locator('#app')).to_be_visible()
+            step('sin red: pantalla con Reintentar (no borra el token) y luego entra')
+            page.evaluate("localStorage.setItem('mij_dev','f'.repeat(64))"); page.reload()
+            expect(page.locator('#login')).to_be_visible(); assert page.evaluate("localStorage.getItem('mij_dev')") is None
+            step('token inválido o vencido (RELOGIN): se borra y muestra el formulario')
 
             # --- Escape de HTML: texto malicioso en institución ---
             login(page, 'andrea@ejemplo.cl', '1234'); page.click('nav button[data-v=nuevo]')

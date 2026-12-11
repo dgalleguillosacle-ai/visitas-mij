@@ -37,7 +37,7 @@ class Sheet {
 }
 
 export function loadBackend(codePath) {
-  const sheets = {}; const cache = new Map(); const out = { lockCalls: 0 };
+  const sheets = {}; const cache = new Map(); const props = new Map(); const out = { lockCalls: 0 };
   const ss = {
     getSheetByName: n => sheets[n] || null,
     insertSheet: n => (sheets[n] = new Sheet(n)),
@@ -58,10 +58,11 @@ export function loadBackend(codePath) {
     SpreadsheetApp: { getActive: () => ss, getUi: () => ({}), newDataValidation: () => { const v = { build() { return { ...v }; }, requireValueInList(list, dd) { v.t = 'list'; v.list = list; return v; }, requireCheckbox() { v.t = 'checkbox'; return v; }, setAllowInvalid(x) { v.allowInvalid = x; return v; } }; return v; } },
     LockService: { getScriptLock: () => ({ waitLock() { out.lockCalls++; }, releaseLock() {} }) },
     CacheService: { getScriptCache: () => ({ get: k => cache.has(k) ? cache.get(k) : null, put: (k, v) => cache.set(k, v), remove: k => cache.delete(k) }) },
+    PropertiesService: { getScriptProperties: () => ({ getProperties: () => Object.fromEntries(props), getProperty: k => props.has(k) ? props.get(k) : null, setProperty: (k, v) => { props.set(k, String(v)); }, deleteProperty: k => { props.delete(k); } }) },
     ContentService: { MimeType: { JSON: 'JSON' }, createTextOutput: s => ({ s, setMimeType() { return this; }, getContent() { return this.s; } }) }
   };
   vm.createContext(ctx);
   vm.runInContext(fs.readFileSync(codePath, 'utf8'), ctx, { filename: 'Code.gs' });
   const call = body => JSON.parse(vm.runInContext('doPost', ctx)({ postData: { contents: typeof body === 'string' ? body : JSON.stringify(body) } }).getContent());
-  return { ctx, sheets, cache, call, ss, out, Sheet, run: code => vm.runInContext(code, ctx) };
+  return { ctx, sheets, cache, props, call, ss, out, Sheet, run: code => vm.runInContext(code, ctx) };
 }

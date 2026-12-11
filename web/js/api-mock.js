@@ -58,6 +58,13 @@
   const pub = u => ({ c: u.c, n: u.n, r: u.r, a: u.a });
   const pend = u => u.r === '' && !u.a;
   const listas = () => ({ usuarios: S.usuarios.filter(u => !pend(u)).map(pub), solicitudes: S.usuarios.filter(pend).map(u => ({ c: u.c, n: u.n, sol: u.sol })) });
+  // Dispositivos recordados: se guardan en localStorage para que "Recordarme" funcione también al recargar en modo de prueba.
+  const DEVK = 'mij_mock_dev';
+  const devs = () => { try { return JSON.parse(localStorage.getItem(DEVK) || '{}'); } catch (e) { return {}; } };
+  const saveDevs = d => { try { localStorage.setItem(DEVK, JSON.stringify(d)); } catch (e) { /* sin almacenamiento */ } };
+  const revocar = c => { const d = devs(); Object.keys(d).forEach(k => { if (d[k].c === c) delete d[k]; }); saveDevs(d); };
+  const hex64 = () => Array.from({ length: 4 }, () => Math.random().toString(16).slice(2, 18).padEnd(16, '0')).join('');
+  const DIAS90 = 90 * 86400000;
   const MSG_SOL = 'Si el correo no estaba registrado, tu solicitud quedó enviada. Andrea te avisará cuando esté aprobada.';
   const copy = o => JSON.parse(JSON.stringify(o));
 
@@ -109,11 +116,29 @@
       if (okPin && pend(u)) throw fail('Tu solicitud está pendiente de aprobación', 'PENDING');
       if (!u || !u.a || !u.r || !okPin) { fallo(c); throw fail('Correo o PIN incorrecto'); }
       S.fallos[c] = { n: 0, hasta: 0 };
-      const token = Array.from({ length: 4 }, () => Math.random().toString(16).slice(2, 18).padEnd(16, '0')).join('');
-      S.sesiones[token] = c;
+      const token = hex64(); S.sesiones[token] = c;
+      const out = { token, me: { correo: u.c, nombre: u.n, rol: u.r } };
+      const d = devs(); const now = Date.now(); Object.keys(d).forEach(k => { if (!(d[k].exp > now)) delete d[k]; });
+      if (req.remember === true) {
+        const mios = Object.keys(d).filter(k => d[k].c === c).sort((a, b) => d[a].cr - d[b].cr);
+        while (mios.length >= 10) delete d[mios.shift()];
+        out.deviceToken = hex64(); d[out.deviceToken] = { c, cr: now, exp: now + DIAS90, ua: clean(req.ua, 60) };
+      }
+      saveDevs(d); return out;
+    },
+    resume(req) {
+      const d = devs(), o = typeof req.deviceToken === 'string' ? d[req.deviceToken] : null, now = Date.now();
+      const u = o && S.usuarios.find(x => x.c === o.c);
+      if (!o || !(o.exp > now) || !u || !u.a || !u.r) { if (o) { delete d[req.deviceToken]; saveDevs(d); } throw fail('Vuelve a ingresar con tu correo y PIN.', 'RELOGIN'); }
+      o.exp = now + DIAS90; saveDevs(d);
+      const token = hex64(); S.sesiones[token] = u.c;
       return { token, me: { correo: u.c, nombre: u.n, rol: u.r } };
     },
-    logout(req) { delete S.sesiones[req.token]; return {}; },
+    logout(req) {
+      delete S.sesiones[req.token];
+      if (typeof req.deviceToken === 'string') { const d = devs(); delete d[req.deviceToken]; saveDevs(d); }
+      return {};
+    },
     getData(req) {
       const u = auth(req);
       const d = { me: { correo: u.c, nombre: u.n, rol: u.r }, registros: copy(S.reg), listas: copy(S.listas) };
@@ -172,7 +197,7 @@
         if (!ex) throw fail('No se encontró al usuario.');
         const despues = S.usuarios.map(x => x === ex ? { r, a } : x);
         if (!nAdmins(despues)) throw fail('Debe quedar al menos un ADMIN activo.');
-        Object.assign(ex, { n, r, a });
+        Object.assign(ex, { n, r, a }); if (!a) revocar(ex.c);
       }
       return listas();
     },
@@ -180,7 +205,7 @@
       const u = auth(req); soloAdmin(u); aprobar(u, req);
       const ex = S.usuarios.find(x => x.c === clean(req.correo).toLowerCase() && !pend(x)); if (!ex) throw fail('No se encontró al usuario.');
       if (!U.isPin(req.pin)) throw fail('El PIN nuevo debe tener 4 números.');
-      ex.pin = req.pin; return listas();
+      ex.pin = req.pin; revocar(ex.c); return listas();
     },
     requestAccess(req) {
       const c = clean(req.correo).toLowerCase(), n = clean(req.nombre);
@@ -200,14 +225,14 @@
     rejectRequest(req) {
       const u = auth(req); soloAdmin(u); aprobar(u, req);
       const ex = S.usuarios.find(x => x.c === clean(req.correo).toLowerCase() && pend(x)); if (!ex) throw fail('No se encontró la solicitud (puede que ya la hayan resuelto).');
-      S.usuarios = S.usuarios.filter(x => x !== ex); return listas();
+      S.usuarios = S.usuarios.filter(x => x !== ex); revocar(ex.c); return listas();
     },
     deleteUser(req) {
       const u = auth(req); soloAdmin(u); aprobar(u, req);
       const c = clean(req.correo).toLowerCase(); const ex = S.usuarios.find(x => x.c === c && !pend(x)); if (!ex) throw fail('No se encontró al usuario.');
       if (c === u.c) throw fail('No puedes quitarte a ti mismo.');
       if (!nAdmins(S.usuarios.filter(x => x !== ex))) throw fail('Debe quedar al menos un ADMIN activo.');
-      S.usuarios = S.usuarios.filter(x => x !== ex); return listas();
+      S.usuarios = S.usuarios.filter(x => x !== ex); revocar(ex.c); return listas();
     }
   };
 

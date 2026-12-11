@@ -381,6 +381,88 @@ test('instalarColumnas: crea SOLICITADO EL y validaciones de ROL/ACTIVO sin borr
   assert.equal(b.run('instalarColumnas_()').includes('SOLICITADO EL'), false); // idempotente
 });
 
+/* ================= Recordar el ingreso (dispositivos) ================= */
+import nodeCrypto from 'node:crypto';
+const sha = t => nodeCrypto.createHash('sha256').update(t).digest('hex');
+const rem = (b, correo = 'admin@ejemplo.cl', pin = '1234', ua = 'Chrome en Windows') => b.call({ action: 'login', correo, pin, remember: true, ua });
+const devKeys = b => [...b.props.keys()].filter(k => k.startsWith('dev_'));
+const mkUser = (b, correo, pin = '1111', rol = 'USUARIO') => admin(b)('saveUser', { correo, nombre: 'U', rol, activo: true, pin, crear: true, approvalPin: '1234' });
+
+test('dispositivo: login sin remember no entrega token; con remember guarda solo el SHA-256 (clave dev_) con {c, exp 90 días, ua}', () => {
+  const b = fresh();
+  assert.equal(login(b, 'admin@ejemplo.cl', '1234').data.deviceToken, undefined); assert.equal(devKeys(b).length, 0);
+  const r = rem(b, 'admin@ejemplo.cl', '1234', 'x'.repeat(100)); assert.equal(r.ok, true);
+  const t = r.data.deviceToken; assert.match(t, /^[0-9a-f]{64}$/); assert.notEqual(t, r.data.token);
+  assert.deepEqual(devKeys(b), ['dev_' + sha(t)]);
+  const raw = b.props.get('dev_' + sha(t)); assert.ok(!raw.includes(t)); const o = JSON.parse(raw);
+  assert.equal(o.c, 'admin@ejemplo.cl'); assert.equal(o.ua.length, 60); assert.ok(Math.abs(o.exp - (Date.now() + 90 * 86400000)) < 60000);
+  assert.notEqual(rem(b).data.deviceToken, t); // cada dispositivo, un token distinto
+});
+test('resume: sesión nueva con el token, mismo formato que login, renueva 90 días; el token sigue sirviendo', () => {
+  const b = fresh(); const t = rem(b).data.deviceToken, key = 'dev_' + sha(t);
+  const o = JSON.parse(b.props.get(key)); o.exp = Date.now() + 5 * 86400000; b.props.set(key, JSON.stringify(o)); // casi vencido
+  const r = b.call({ action: 'resume', deviceToken: t }); assert.equal(r.ok, true);
+  assert.match(r.data.token, /^[0-9a-f]{64}$/); assert.equal(r.data.me.rol, 'ADMIN'); assert.equal(r.data.deviceToken, undefined);
+  assert.ok(JSON.parse(b.props.get(key)).exp > Date.now() + 89 * 86400000); // renovación deslizante
+  assert.equal(as(b, r.data.token)('getData').ok, true);
+  assert.equal(b.call({ action: 'resume', deviceToken: t }).ok, true);
+});
+test('resume: token desconocido, mal formado o vencido => RELOGIN (y el vencido se borra)', () => {
+  const b = fresh(); const t = rem(b).data.deviceToken;
+  for (const bad of [undefined, '', 'abc', 'f'.repeat(64), 123]) assert.equal(b.call({ action: 'resume', deviceToken: bad }).code, 'RELOGIN');
+  const key = 'dev_' + sha(t), o = JSON.parse(b.props.get(key)); o.exp = Date.now() - 1000; b.props.set(key, JSON.stringify(o));
+  assert.equal(b.call({ action: 'resume', deviceToken: t }).code, 'RELOGIN'); assert.equal(b.props.has(key), false);
+  assert.equal(b.call({ action: 'resume', deviceToken: t }).code, 'RELOGIN');
+});
+test('resume: usuario desactivado, sin rol o borrado en la planilla => RELOGIN y se borra el dispositivo', () => {
+  const b = fresh(); mkUser(b, 'u@ejemplo.cl'); const t = rem(b, 'u@ejemplo.cl', '1111').data.deviceToken; const row = b.sheets.USUARIOS.rows.find(r => r[0] === 'u@ejemplo.cl');
+  row[4] = false; assert.equal(b.call({ action: 'resume', deviceToken: t }).code, 'RELOGIN'); assert.equal(devKeys(b).length, 0);
+  row[4] = true; const t2 = rem(b, 'u@ejemplo.cl', '1111').data.deviceToken; row[3] = ''; assert.equal(b.call({ action: 'resume', deviceToken: t2 }).code, 'RELOGIN');
+  row[3] = 'USUARIO'; const t3 = rem(b, 'u@ejemplo.cl', '1111').data.deviceToken; b.sheets.USUARIOS.rows.splice(b.sheets.USUARIOS.rows.indexOf(row), 1);
+  assert.equal(b.call({ action: 'resume', deviceToken: t3 }).code, 'RELOGIN');
+});
+test('resume: el rol se relee (si bajó de ADMIN a USUARIO, la sesión nueva ya no es ADMIN)', () => {
+  const b = fresh(); mkUser(b, 'u@ejemplo.cl', '1111', 'ADMIN'); const t = rem(b, 'u@ejemplo.cl', '1111').data.deviceToken;
+  b.sheets.USUARIOS.rows.find(r => r[0] === 'u@ejemplo.cl')[3] = 'USUARIO';
+  const r = b.call({ action: 'resume', deviceToken: t }); assert.equal(r.data.me.rol, 'USUARIO'); assert.equal(as(b, r.data.token)('deleteRecord', { id: 'x' }).code, 'PERM');
+});
+test('revocación: resetPin, deleteUser, desactivar, rechazar solicitud y "Crear o restablecer ADMIN" borran los dispositivos de ESE correo', () => {
+  const b = fresh(); const adm = admin(b); mkUser(b, 'a@ejemplo.cl'); mkUser(b, 'b@ejemplo.cl');
+  const ta = [rem(b, 'a@ejemplo.cl', '1111').data.deviceToken, rem(b, 'a@ejemplo.cl', '1111').data.deviceToken], tb = rem(b, 'b@ejemplo.cl', '1111').data.deviceToken, tAdm = rem(b).data.deviceToken;
+  assert.equal(devKeys(b).length, 4);
+  adm('resetPin', { correo: 'a@ejemplo.cl', pin: '2222', approvalPin: '1234' }); assert.equal(devKeys(b).length, 2);
+  for (const t of ta) assert.equal(b.call({ action: 'resume', deviceToken: t }).code, 'RELOGIN');
+  assert.equal(b.call({ action: 'resume', deviceToken: tb }).ok, true); // otro correo no se afecta
+  adm('saveUser', { correo: 'b@ejemplo.cl', nombre: 'B', rol: 'USUARIO', activo: true, approvalPin: '1234' }); // sin desactivar: no revoca
+  assert.equal(b.call({ action: 'resume', deviceToken: tb }).ok, true);
+  adm('saveUser', { correo: 'b@ejemplo.cl', nombre: 'B', rol: 'USUARIO', activo: false, approvalPin: '1234' }); assert.equal(b.call({ action: 'resume', deviceToken: tb }).code, 'RELOGIN');
+  mkUser(b, 'c@ejemplo.cl'); const tc = rem(b, 'c@ejemplo.cl', '1111').data.deviceToken;
+  adm('deleteUser', { correo: 'c@ejemplo.cl', approvalPin: '1234' }); assert.equal(devKeys(b).filter(k => k === 'dev_' + sha(tc)).length, 0);
+  // solicitud pendiente con token colado a mano + rechazo
+  solic(b, 'p@ejemplo.cl', 'P', '4321'); b.props.set('dev_' + sha('p'.repeat(64)), JSON.stringify({ c: 'p@ejemplo.cl', exp: Date.now() + 1e9, cr: 1, ua: '' }));
+  adm('rejectRequest', { correo: 'p@ejemplo.cl', approvalPin: '1234' }); assert.equal(b.props.has('dev_' + sha('p'.repeat(64))), false);
+  // restablecer ADMIN
+  assert.equal(b.call({ action: 'resume', deviceToken: tAdm }).ok, true); b.run("withLock_(function(){ upsertAdmin_('admin@ejemplo.cl','Admin','9999'); })");
+  assert.equal(b.call({ action: 'resume', deviceToken: tAdm }).code, 'RELOGIN'); assert.equal(devKeys(b).length, 0);
+});
+test('logout con deviceToken lo borra; sin él no toca otros dispositivos', () => {
+  const b = fresh(); const t1 = rem(b).data.deviceToken, r2 = rem(b);
+  as(b, r2.data.token)('logout'); assert.equal(devKeys(b).length, 2);
+  b.call({ action: 'logout', token: r2.data.token, deviceToken: r2.data.deviceToken }); assert.equal(devKeys(b).length, 1);
+  assert.equal(b.call({ action: 'resume', deviceToken: r2.data.deviceToken }).code, 'RELOGIN'); assert.equal(b.call({ action: 'resume', deviceToken: t1 }).ok, true);
+  assert.equal(b.call({ action: 'logout', deviceToken: 'zzz' }).ok, true);
+});
+test('límite de 10 dispositivos por correo (sale el más antiguo) y limpieza de vencidos en cada login', () => {
+  const b = fresh(); const toks = [];
+  for (let i = 0; i < 10; i++) { toks.push(rem(b).data.deviceToken); const k = 'dev_' + sha(toks[i]), o = JSON.parse(b.props.get(k)); o.cr = 1000 + i; b.props.set(k, JSON.stringify(o)); }
+  mkUser(b, 'u@ejemplo.cl'); const tu = rem(b, 'u@ejemplo.cl', '1111').data.deviceToken; assert.equal(devKeys(b).length, 11); // el límite es por correo
+  const nuevo = rem(b).data.deviceToken; assert.equal(devKeys(b).length, 11);
+  assert.equal(b.call({ action: 'resume', deviceToken: toks[0] }).code, 'RELOGIN'); // el más antiguo salió
+  for (const t of [...toks.slice(1), nuevo, tu]) assert.equal(b.call({ action: 'resume', deviceToken: t }).ok, true);
+  const k = 'dev_' + sha(nuevo), o = JSON.parse(b.props.get(k)); o.exp = Date.now() - 1; b.props.set(k, JSON.stringify(o));
+  login(b, 'admin@ejemplo.cl', '1234'); assert.equal(b.props.has(k), false); // login normal limpia vencidos
+});
+
 for (const [name, fn] of tests) {
   try { await fn(); pass++; console.log('  ok   ' + name); }
   catch (e) { fail++; console.log('  FALLA ' + name + '\n        ' + String(e.message).split('\n').slice(0, 6).join('\n        ')); }

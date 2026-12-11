@@ -17,9 +17,18 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="css/app.css">
+<script>try{if(localStorage.getItem('mij_dev'))document.documentElement.classList.add('resuming')}catch(e){}</script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 </head>
 <body>
+
+<section id="splash" role="status" aria-live="polite">
+ <div class="lbox" style="text-align:center">
+  <img class="logo" src="assets/logo-blanco.svg" alt="Museo Judío de Chile" style="margin:0 auto 32px">
+  <p id="smsg">Ingresando…</p><div class="spin" id="spin" aria-hidden="true"></div>
+  <button class="btn" id="sretry" type="button" style="display:none">Reintentar</button>
+ </div>
+</section>
 
 <section id="login">
  <form class="lbox" id="lform" autocomplete="off" novalidate>
@@ -29,6 +38,7 @@
   <div class="f"><label class="lbl" for="mail">Correo</label><input class="in" id="mail" type="email" placeholder="nombre@ejemplo.cl" autocomplete="username" autocapitalize="off"></div>
   <div class="f"><label class="lbl">PIN</label>
    <div class="pin" id="lpin"><input class="in" maxlength="1" inputmode="numeric" pattern="[0-9]*" type="password" aria-label="PIN, dígito 1"><input class="in" maxlength="1" inputmode="numeric" pattern="[0-9]*" type="password" aria-label="PIN, dígito 2"><input class="in" maxlength="1" inputmode="numeric" pattern="[0-9]*" type="password" aria-label="PIN, dígito 3"><input class="in" maxlength="1" inputmode="numeric" pattern="[0-9]*" type="password" aria-label="PIN, dígito 4"></div></div>
+  <label class="chk"><input type="checkbox" id="lrem" checked> Recordarme en este dispositivo</label>
   <div class="err" id="lerr" role="alert"></div>
   <button class="btn" id="lbtn" type="submit">Ingresar</button>
   <p class="hint" id="lhint" style="display:none"></p>

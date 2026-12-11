@@ -48,6 +48,9 @@ var MAX_BODY = 200000;
 var SOL_MAX_CORREO_HORA = 3;   // solicitudes de acceso por correo por hora
 var SOL_MAX_GLOBAL_HORA = 20;  // solicitudes de acceso en total por hora
 var SOL_VENTANA_SEG = 60 * 60;
+var DEV_DIAS = 90;        // vigencia de un dispositivo recordado (renovación deslizante)
+var DEV_MAX = 10;         // dispositivos recordados por correo
+var DEV_PREFIJO = 'dev_';
 var MSG_SOLICITUD = 'Si el correo no estaba registrado, tu solicitud quedó enviada. Andrea te avisará cuando esté aprobada.';
 
 // ---------------------------------------------------------------- Errores y utilidades puras
@@ -234,6 +237,7 @@ function upsertAdmin_(correo, nombre, pin) {
     sh.getRange(row, 3).setNumberFormat('@');
     sh.getRange(row, 1, 1, 5).setValues([[cellStr_(correo), cellStr_(nombre), hash, 'ADMIN', true]]);
   }
+  revokeDevices_(correo); // restablecer el ADMIN cierra los dispositivos recordados de ese correo
 }
 
 // ---------------------------------------------------------------- Hojas y columnas
@@ -464,9 +468,82 @@ function login_(req) {
   if (user && ok && isPending_(user)) { clearFails_(correo); throw appError_('Tu solicitud está pendiente de aprobación', 'PENDING'); }
   if (!user || !user.a || !user.r || !ok) { registerFail_(correo); throw appError_('Correo o PIN incorrecto'); }
   clearFails_(correo);
+  var out = startSession_(user);
+  withLock_(function () {
+    purgeExpiredDevices_();
+    if (req.remember === true) out.deviceToken = registerDevice_(correo, req.ua);
+  });
+  return out;
+}
+
+/** Crea la sesión normal (token en CacheService) y devuelve el mismo formato que login. */
+function startSession_(user) {
   var token = newToken_();
-  CacheService.getScriptCache().put('s_' + token, JSON.stringify({ c: correo }), SESION_SEG);
+  CacheService.getScriptCache().put('s_' + token, JSON.stringify({ c: user.c }), SESION_SEG);
   return { token: token, me: { correo: user.c, nombre: user.n, rol: user.r } };
+}
+
+// ---------------------------------------------------------------- Dispositivos recordados
+// En el dispositivo queda un token aleatorio de 32 bytes. Aquí solo se guarda su SHA-256
+// (clave 'dev_' + hash) con {c: correo, exp: vence (ms), cr: creado (ms), ua: etiqueta del equipo}.
+function devKey_(token) { return DEV_PREFIJO + sha256Hex_(token); }
+function isDevToken_(t) { return typeof t === 'string' && /^[0-9a-f]{64}$/.test(t); }
+function devProps_() { return PropertiesService.getScriptProperties(); }
+function devParse_(raw) { try { var o = JSON.parse(raw); return o && typeof o === 'object' ? o : null; } catch (e) { return null; } }
+
+/** Registra un dispositivo nuevo (llamar dentro de withLock_). Devuelve el token en claro, una sola vez. */
+function registerDevice_(correo, ua) {
+  var props = devProps_(), all = props.getProperties(), mios = [];
+  Object.keys(all).forEach(function (k) {
+    if (k.indexOf(DEV_PREFIJO) !== 0) return;
+    var o = devParse_(all[k]);
+    if (o && o.c === correo) mios.push({ k: k, cr: o.cr || 0 });
+  });
+  mios.sort(function (a, b) { return a.cr - b.cr; });
+  while (mios.length >= DEV_MAX) props.deleteProperty(mios.shift().k); // al pasar el límite, sale el más antiguo
+  var token = randomHex_(32), now = new Date().getTime();
+  props.setProperty(devKey_(token), JSON.stringify({ c: correo, exp: now + DEV_DIAS * 86400000, cr: now, ua: cleanStr_(ua, 60) }));
+  return token;
+}
+
+/** Borra todos los dispositivos recordados de un correo (llamar dentro de withLock_). */
+function revokeDevices_(correo) {
+  var props = devProps_(), all = props.getProperties(), n = 0;
+  Object.keys(all).forEach(function (k) {
+    if (k.indexOf(DEV_PREFIJO) !== 0) return;
+    var o = devParse_(all[k]);
+    if (!o || o.c === correo) { props.deleteProperty(k); n++; }
+  });
+  return n;
+}
+
+/** Limpia dispositivos vencidos (llamar dentro de withLock_). */
+function purgeExpiredDevices_() {
+  var props = devProps_(), all = props.getProperties(), now = new Date().getTime();
+  Object.keys(all).forEach(function (k) {
+    if (k.indexOf(DEV_PREFIJO) !== 0) return;
+    var o = devParse_(all[k]);
+    if (!o || !(o.exp > now)) props.deleteProperty(k);
+  });
+}
+
+/** Reanuda la sesión con el token del dispositivo (sin PIN). Renueva la vigencia 90 días. */
+function resume_(req) {
+  var bad = appError_('Vuelve a ingresar con tu correo y PIN.', 'RELOGIN');
+  var token = req.deviceToken;
+  if (!isDevToken_(token)) throw bad;
+  var key = devKey_(token);
+  return withLock_(function () {
+    var props = devProps_(), o = devParse_(props.getProperty(key) || '');
+    var now = new Date().getTime();
+    if (!o || !(o.exp > now)) { props.deleteProperty(key); throw bad; }
+    var user = null;
+    readUsers_(usersSheet_()).forEach(function (u) { if (u.c === o.c) user = u; });
+    if (!user || !user.a || !user.r) { props.deleteProperty(key); throw bad; }
+    o.exp = now + DEV_DIAS * 86400000;
+    props.setProperty(key, JSON.stringify(o));
+    return startSession_(user);
+  });
 }
 
 /** Valida el token y relee al usuario desde la hoja (rol y estado actuales). */
@@ -698,6 +775,7 @@ function saveUser_(req) {
       if (!countAdmins_(despues)) throw appError_('Debe quedar al menos un ADMIN activo.');
       sh.getRange(ex.row, 2).setValue(cellStr_(n));
       sh.getRange(ex.row, 4, 1, 2).setValues([[rol, act]]);
+      if (!act) revokeDevices_(c);
     }
     return userLists_(sh);
   });
@@ -714,6 +792,7 @@ function resetPin_(req) {
     if (!ex) throw appError_('No se encontró al usuario.');
     sh.getRange(ex.row, 3).setNumberFormat('@').setValue(makePinHash_(req.pin));
     clearFails_(c);
+    revokeDevices_(c);
     return userLists_(sh);
   });
 }
@@ -729,6 +808,7 @@ function deleteUser_(req) {
     if (!ex) throw appError_('No se encontró al usuario.');
     if (!countAdmins_(us.filter(function (u) { return u !== ex; }))) throw appError_('Debe quedar al menos un ADMIN activo.');
     sh.deleteRow(ex.row);
+    revokeDevices_(c);
     return userLists_(sh);
   });
 }
@@ -781,12 +861,14 @@ function rejectRequest_(req) {
   return withLock_(function () {
     var sh = usersSheet_(), ex = findPending_(sh, c);
     sh.deleteRow(ex.row);
+    revokeDevices_(c);
     return userLists_(sh);
   });
 }
 
 function logout_(req) {
   if (typeof req.token === 'string' && /^[0-9a-f]{64}$/.test(req.token)) CacheService.getScriptCache().remove('s_' + req.token);
+  if (isDevToken_(req.deviceToken)) withLock_(function () { devProps_().deleteProperty(devKey_(req.deviceToken)); });
   return {};
 }
 
@@ -794,7 +876,7 @@ function logout_(req) {
 var ACCIONES = {
   login: login_, logout: logout_, getData: getData_, addRecord: addRecord_, updateRecord: updateRecord_,
   deleteRecord: deleteRecord_, saveLists: saveLists_, saveUser: saveUser_, resetPin: resetPin_, deleteUser: deleteUser_,
-  requestAccess: requestAccess_, approveRequest: approveRequest_, rejectRequest: rejectRequest_
+  resume: resume_, requestAccess: requestAccess_, approveRequest: approveRequest_, rejectRequest: rejectRequest_
 };
 
 function route_(req) {

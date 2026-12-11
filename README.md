@@ -36,6 +36,24 @@ Cualquier persona puede pedir acceso desde la pantalla de ingreso, con el enlace
 
 **Aprobar desde la planilla:** en la hoja USUARIOS, en la fila de la persona, elige **USUARIO** (o **ADMIN**) en la columna D y marca la casilla de la columna E. Para rechazar, borra la fila. «Instalar / reparar columnas» deja listas esas dos columnas (lista desplegable y casilla) sin tocar los datos. Solo entra quien tiene ACTIVO marcado y un ROL válido.
 
+## Recordar el ingreso en el dispositivo
+
+En la pantalla de ingreso hay una casilla **Recordarme en este dispositivo** (marcada por defecto). Si queda marcada, la próxima vez que se abra la app entra directo, sin escribir correo ni PIN.
+
+**Qué guarda el dispositivo:** el correo (siempre, para dejarlo escrito en el formulario, aunque se desmarque la casilla) y, si se recuerda, un código aleatorio de 32 bytes. **El PIN nunca se guarda.** En la planilla/Apps Script solo queda un resumen irreversible (SHA-256) de ese código, con el correo, la fecha de vencimiento y una etiqueta del equipo (por ejemplo «Chrome en Windows»), en las propiedades del script con prefijo `dev_`. Un respaldo de esa información no permite entrar.
+
+**Cuánto dura:** 90 días, y se renueva cada vez que se usa. Si pasan 90 días sin abrir la app en ese equipo, vuelve a pedir el PIN. Cada persona puede tener hasta 10 dispositivos recordados; al pasar el límite se descarta el más antiguo.
+
+**Cómo se revoca:**
+- **Salir** en la app borra el recuerdo de ese dispositivo.
+- Se cierran **todos** los dispositivos de una persona cuando un ADMIN le reinicia el PIN, le quita el acceso, la desactiva (ACTIVO desmarcado), rechaza su solicitud, o se usa **App Visitas > Crear o restablecer ADMIN** con su correo.
+- Si desactivas a alguien directamente en la planilla (ACTIVO desmarcado o ROL vacío), el dispositivo deja de servirle la próxima vez que lo use.
+- El código vencido se elimina solo.
+
+**Riesgo:** quien tenga el celular o el computador **desbloqueado** y con la app abierta o instalada entra sin PIN. Para equipos compartidos o prestados, desmarca la casilla o usa **Salir**. Si pierdes un equipo, pide a un ADMIN que reinicie tu PIN: eso cierra todos tus dispositivos.
+
+**iPhone:** la app instalada en la pantalla de inicio tiene un almacenamiento propio, separado de Safari. Hay que ingresar una vez **dentro de la app instalada** (con la casilla marcada) para que quede recordada. En Safari privado no se puede recordar el ingreso.
+
 ## Paso 2. Conectar la app con la planilla
 
 Abre `web/js/config.js` y reemplaza `'mock'` por la URL copiada:
