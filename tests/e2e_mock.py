@@ -22,7 +22,8 @@ def pin(page, container, value):
         page.locator(f'{container} input').nth(i).fill(ch)
 
 def login(page, mail, p):
-    page.fill('#mail', mail); pin(page, '#lpin', p); page.click('#lbtn')
+    # Se escribe el PIN como una persona (clic en la primera casilla y teclear): las casillas avanzan solas.
+    page.fill('#mail', mail); page.locator('#lpin input').nth(0).click(); page.keyboard.type(p); page.click('#lbtn')
 
 def main():
     port = free_port()
