@@ -3,7 +3,7 @@
 // Todas las rutas son relativas: funciona en cualquier subcarpeta (GitHub Pages o hosting propio).
 // Nunca toca la API: las peticiones POST o a otros dominios no listados pasan directo a la red.
 // Sube este número en cada publicación para forzar la actualización de los archivos en caché.
-const CACHE_VERSION = 4;
+const CACHE_VERSION = 5;
 const CACHE = 'visitas-mij-v' + CACHE_VERSION;
 const SHELL = ['./', 'index.html', 'css/app.css', 'js/config.js', 'js/util.js', 'js/api-mock.js', 'js/api.js', 'js/charts.js', 'js/app.js', 'manifest.webmanifest', 'assets/logo-blanco.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'icons/icon-maskable-512.png'];
 const STATIC_HOSTS = ['cdnjs.cloudflare.com', 'fonts.googleapis.com', 'fonts.gstatic.com'];

@@ -101,3 +101,12 @@ td.acts{white-space:nowrap}
 .lnk{color:#fff;text-decoration:underline;text-underline-offset:3px}.lnk:hover{color:var(--azul)}
 .badge{display:inline-block;min-width:18px;margin-left:6px;padding:0 6px;border-radius:999px;background:var(--ama);color:#0E0E0E;font-size:11px;font-weight:500;line-height:18px;text-align:center}
 #rok{display:none}
+
+.chk{display:flex;align-items:center;gap:10px;margin:0 0 12px;color:#E6E6E6;font-size:14px;cursor:pointer}
+.chk input{width:18px;height:18px;accent-color:#1B7AA3;cursor:pointer}
+#splash{display:none;min-height:100vh;align-items:center;justify-content:center;padding:24px}
+.resuming #splash{display:flex}
+.resuming #login{display:none!important}
+.spin{width:28px;height:28px;margin:16px auto 0;border:3px solid #3a3a3a;border-top-color:#1B7AA3;border-radius:50%;animation:giro .9s linear infinite}
+@keyframes giro{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.spin{animation:none}}

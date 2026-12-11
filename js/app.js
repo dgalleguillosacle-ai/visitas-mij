@@ -53,9 +53,26 @@
   }
 
   /* ---------- sesión ---------- */
+  // Almacenamiento local (puede fallar en Safari privado o con el almacenamiento bloqueado).
+  const LS = {
+    get(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } },
+    set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* sin almacenamiento */ } },
+    del(k) { try { localStorage.removeItem(k); } catch (e) { /* sin almacenamiento */ } }
+  };
+  const K_MAIL = 'mij_email', K_DEV = 'mij_dev';
+  const leaveSplash = () => document.documentElement.classList.remove('resuming');
+  // Etiqueta corta del equipo para reconocerlo, ej. "Chrome en Windows".
+  function deviceLabel() {
+    const ua = navigator.userAgent || '';
+    const nav = /Edg\//.test(ua) ? 'Edge' : /OPR\/|Opera/.test(ua) ? 'Opera' : /Firefox\//.test(ua) ? 'Firefox' : /CriOS|Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'Navegador';
+    const so = /iPhone|iPad|iPod/.test(ua) ? 'iPhone/iPad' : /Android/.test(ua) ? 'Android' : /Windows/.test(ua) ? 'Windows' : /Mac OS X|Macintosh/.test(ua) ? 'Mac' : /Linux/.test(ua) ? 'Linux' : 'otro equipo';
+    return (nav + ' en ' + so).slice(0, 60);
+  }
   function showLogin(msg) {
+    leaveSplash();
     $('app').style.display = 'none'; $('login').style.display = 'flex'; $('lerr').textContent = msg || '';
-    $('mail').value = ''; lPin.clear(); $('lbtn').disabled = false; mClose(); showReq(false);
+    $('mail').value = LS.get(K_MAIL); $('lrem').checked = true; lPin.clear(); if (!$('mail').value) $('mail').focus();
+    $('lbtn').disabled = false; mClose(); showReq(false);
   }
   async function doLogin(ev) {
     if (ev) ev.preventDefault();
@@ -64,14 +81,44 @@
     if (!U.isPin(p)) { $('lerr').textContent = 'El PIN debe tener 4 números.'; return; }
     $('lerr').textContent = ''; $('lbtn').disabled = true;
     try {
-      const r = await API.call('login', { correo: m, pin: p });
+      const rec = $('lrem').checked;
+      const r = await API.call('login', { correo: m, pin: p, remember: rec, ua: rec ? deviceLabel() : '' });
+      LS.set(K_MAIL, m); // el correo se recuerda siempre, para dejarlo precargado
+      if (rec && r.deviceToken) LS.set(K_DEV, r.deviceToken); else LS.del(K_DEV);
       API.setToken(r.token); await boot();
     } catch (e) { $('lerr').textContent = e.message; lPin.clear(); }
     $('lbtn').disabled = false;
   }
   async function logout() {
-    try { await API.call('logout'); } catch (e) { /* da igual: igual se cierra la sesión local */ }
+    const dev = LS.get(K_DEV);
+    try { await API.call('logout', dev ? { deviceToken: dev } : {}); } catch (e) { /* da igual: igual se cierra la sesión local */ }
+    LS.del(K_DEV); // el correo puede quedar recordado
     API.setToken(''); S.D = []; S.me = null; S.sol = []; S.users = []; S.draft = null; S.edit = null; showLogin();
+  }
+
+  /* ---------- reanudar con el dispositivo recordado ---------- */
+  let starting = false;
+  function splash(msg, retry) {
+    document.documentElement.classList.add('resuming'); $('app').style.display = 'none';
+    $('smsg').textContent = msg; $('sretry').style.display = retry ? '' : 'none'; $('spin').style.display = retry ? 'none' : '';
+  }
+  async function tryResume() {
+    const dev = LS.get(K_DEV); if (!dev) { showLogin(); return; }
+    splash('Ingresando…', false);
+    try {
+      const r = await API.call('resume', { deviceToken: dev });
+      API.setToken(r.token); await boot(); leaveSplash();
+    } catch (e) {
+      if (e.code === 'RELOGIN' || e.code === 'AUTH') { LS.del(K_DEV); showLogin(); return; }
+      splash(e.code === 'NET' ? e.message : 'No se pudo ingresar ahora. Intenta de nuevo.', true); // no se borra el token
+    }
+  }
+  async function startup() {
+    starting = true;
+    try {
+      if (API.token) { try { await boot(); leaveSplash(); return; } catch (e) { API.setToken(''); } }
+      await tryResume();
+    } finally { starting = false; }
   }
 
   const normRec = r => Object.assign({ id: '', f: '', h: '', t: '', i: '', a: 0, p: 0, g: 0, l: '', r: '', e: '', gu: [], tg: '', cs: '' }, r, { gu: Array.isArray(r.gu) ? r.gu : [] });
@@ -375,11 +422,13 @@
   function init() {
     rPin1 = pinBoxes($('rpin1')); rPin2 = pinBoxes($('rpin2'), () => $('rform').requestSubmit());
     $('rform').addEventListener('submit', doRequest);
+    $('mail').value = LS.get(K_MAIL); // correo precargado desde el primer pintado
     $('lreq').onclick = e => { e.preventDefault(); showReq(true); }; $('rback').onclick = e => { e.preventDefault(); showReq(false); };
     lPin = pinBoxes($('lpin'), () => doLogin()); mPin = pinBoxes($('apin'), mAccept);
     $('lform').addEventListener('submit', doLogin);
     if (API.isMock) { const h = $('lhint'); h.style.display = 'block'; h.textContent = 'Modo de prueba con datos inventados. ADMIN: andrea@ejemplo.cl y PIN 1234. USUARIO: guia@ejemplo.cl y PIN 1111.'; }
-    API.onAuthLost = () => showLogin('Tu sesión expiró. Ingresa de nuevo.');
+    API.onAuthLost = () => { if (starting) return; if (LS.get(K_DEV)) tryResume(); else showLogin('Tu sesión expiró. Ingresa de nuevo.'); };
+    $('sretry').onclick = () => { starting = true; tryResume().finally(() => { starting = false; }); };
     document.querySelectorAll('nav button').forEach(b => { b.onclick = () => { if (b.dataset.v === 'nuevo' && S.edit) startNew(); go(b.dataset.v); }; });
     $('btnSalir').onclick = logout; $('q').oninput = renderTable;
     $('mok').onclick = mAccept; $('mcancel').onclick = mClose;
@@ -391,7 +440,7 @@
     $('btnGuardar').onclick = guardar; $('btnCancelEdit').onclick = () => { startNew(); go('reg'); };
     $('nGu').onclick = e => { const c = e.target.closest('.chip'); if (!c) return; if (!c.classList.contains('on') && $('nGu').querySelectorAll('.on').length >= 4) { $('nerr').textContent = 'Máximo 4 guías por visita.'; return; } $('nerr').textContent = ''; c.classList.toggle('on'); c.setAttribute('aria-pressed', c.classList.contains('on')); };
     acInit(); cfInit();
-    if (API.token) boot().catch(() => showLogin());
+    startup();
   }
   init();
 })();
