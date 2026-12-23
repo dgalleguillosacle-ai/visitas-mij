@@ -237,6 +237,7 @@ function upsertAdmin_(correo, nombre, pin) {
     sh.getRange(row, 3).setNumberFormat('@');
     sh.getRange(row, 1, 1, 5).setValues([[cellStr_(correo), cellStr_(nombre), hash, 'ADMIN', true]]);
   }
+  clearFails_(correo);    // restablecer el ADMIN también quita un bloqueo por intentos fallidos
   revokeDevices_(correo); // restablecer el ADMIN cierra los dispositivos recordados de ese correo
 }
 
